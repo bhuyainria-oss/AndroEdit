@@ -196,7 +196,7 @@ class StudioTest {
         CaptionMaker.download(context) {}
         val got = System.currentTimeMillis()
         val still = MediaProbe.clip(context, asset("face.jpg")).copy(endMs = 11_000)
-        val voice = MediaProbe.sound(context, asset("speech.m4a"), 0, isVoice = true)
+        val voice = MediaProbe.sound(context, asset("speech.m4a"), 0, voice = true)
         val layers = CaptionMaker.make(context, Project(clips = listOf(still), sounds = listOf(voice)), "auto", CaptionStyle.KARAOKE) {}
         say("model in ${got - began} ms, captions in ${System.currentTimeMillis() - got} ms: ${layers.joinToString(" | ") { "${it.startMs}-${it.endMs} ${it.text}" }}")
         val text = layers.joinToString(" ") { it.text }.lowercase()
