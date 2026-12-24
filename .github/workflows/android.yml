@@ -32,7 +32,7 @@ jobs:
         run: |
           grep -E '^e: |error:|FAILED|What went wrong|AssertionError|Could not' -A2 build.log | head -60 | cut -c1-300 > errors.txt || true
           echo "::error title=Build::$(sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g' errors.txt)"
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         if: success()
         with:
           name: AndroEdit-apk
@@ -63,7 +63,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: bash .github/device-tests.sh
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: device-results

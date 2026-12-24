@@ -6,6 +6,9 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.net.Uri
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -13,6 +16,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -77,12 +81,28 @@ class DeviceTest {
         return Uri.fromFile(out)
     }
 
-    private fun shot(name: String) {
+    /** Saves a screenshot and reports any label that does not fit. */
+    private fun shot(name: String): Bitmap? {
         ui.waitForIdle()
         Thread.sleep(900)
-        val b = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
+        val cut = ui.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes().mapNotNull { n ->
+            val r = mutableListOf<TextLayoutResult>()
+            n.config[SemanticsActions.GetTextLayoutResult].action?.invoke(r)
+            r.firstOrNull()?.takeIf { it.hasVisualOverflow }?.layoutInput?.text?.text
+        }
+        if (cut.isNotEmpty()) println("AndroEdit: cut off on $name: $cut")
+        val b = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return null
         val dir = File(context.getExternalFilesDir(null), "shots").apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return b
+    }
+
+    /** How much the picture varies in the middle of the preview; a blank preview scores about zero. */
+    private fun detail(b: Bitmap): Double {
+        val soft = b.copy(Bitmap.Config.ARGB_8888, false)
+        val v = (0 until 400).map { i -> Color.green(soft.getPixel(soft.width / 4 + (i % 20) * soft.width / 40, soft.height * 22 / 100 + (i / 20) * soft.height / 100)) }
+        val mean = v.average()
+        return kotlin.math.sqrt(v.sumOf { (it - mean) * (it - mean) } / v.size)
     }
 
     @Test fun removesALogoFromAMovingShot() = runBlocking {
@@ -166,7 +186,16 @@ class DeviceTest {
         ui.runOnUiThread { app.newProject(listOf(a, b)) }
         ui.waitUntil(20_000) { ui.onAllNodesWithText("Export").fetchSemanticsNodes().isNotEmpty() }
         Thread.sleep(3_000)
-        shot("2_editor")
+        val still = detail(shot("2_editor")!!)
+        println("AndroEdit: preview detail ${"%.1f".format(still)}")
+        assertTrue("the preview should show the video, detail was $still", still > 8)
+        ui.onNode(hasContentDescription("Play")).performClick()
+        Thread.sleep(2_500)
+        val clock = ui.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text)).fetchSemanticsNodes()
+            .map { it.config[SemanticsProperties.Text].joinToString("") }.first { Regex("\\d+:\\d\\d\\.\\d").matches(it) }
+        println("AndroEdit: after playing, the clock shows $clock")
+        assertTrue("playback should move, clock shows $clock", clock != "0:00.0")
+        if (ui.onAllNodes(hasContentDescription("Pause")).fetchSemanticsNodes().isNotEmpty()) ui.onNode(hasContentDescription("Pause")).performClick()
         ui.onNodeWithText("Text").performClick()
         shot("3_text")
         ui.onNodeWithText("Done").performClick()
