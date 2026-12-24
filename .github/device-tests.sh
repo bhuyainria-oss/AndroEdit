@@ -7,7 +7,7 @@ mkdir -p shots "$OUT"
 adb shell pm grant $APP android.permission.POST_NOTIFICATIONS || true
 failed=0
 : > logcat.txt
-for t in screens screens wholeJourney quickToolsWork removesALogoFromAMovingShot exportsAFullProject; do
+for t in soundIsMixedAndKept facesAreFound screens screens wholeJourney quickToolsWork removesALogoFromAMovingShot exportsAFullProject; do
   adb logcat -c
   began=$SECONDS
   timeout 420 adb shell am instrument -w -r -e class $APP.DeviceTest#$t $APP.test/androidx.test.runner.AndroidJUnitRunner > "$OUT/$t.txt" 2>&1
@@ -32,4 +32,22 @@ for t in screens screens wholeJourney quickToolsWork removesALogoFromAMovingShot
   adb logcat -d >> logcat.txt
 done
 adb pull /sdcard/Android/data/$APP/files/shots . || true
+# The release build is shrunk, which can break things the debug build doesn't show: open it on a real video.
+./gradlew assembleRelease || exit 1
+adb uninstall $APP >/dev/null
+adb install app/build/outputs/apk/release/app-release.apk || failed=1
+id=$(adb shell content query --uri content://media/external/video/media --projection _id | grep -oE '_id=[0-9]+' | tail -1 | cut -d= -f2)
+adb logcat -c
+adb shell am start -W -n $APP/.MainActivity -a android.intent.action.SEND -t video/mp4 --eu android.intent.extra.STREAM content://media/external/video/media/$id --grant-read-uri-permission
+sleep 12
+adb logcat -d > "$OUT/release.log"
+ready=$(grep -c 'CompositionPlayer.*state \[.*READY' "$OUT/release.log")
+if adb shell pidof $APP >/dev/null && ! grep -q "FATAL EXCEPTION" "$OUT/release.log" && [ "$ready" -gt 0 ]; then
+  echo "::notice title=release build::opened a video in the editor"
+else
+  failed=1
+  detail=$( (grep -A14 'FATAL EXCEPTION' "$OUT/release.log"; grep -E ' (AndroEdit|CompositionPlayer|ActivityTaskManager) *: ' "$OUT/release.log" | cut -c32- | tail -25) | head -45 | cut -c1-250)
+  detail=${detail//'%'/'%25'}; detail=${detail//$'\r'/}; detail=${detail//$'\n'/'%0A'}
+  echo "::error title=release build (video $id, ready $ready)::$detail"
+fi
 exit $failed

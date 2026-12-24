@@ -280,4 +280,45 @@ class DeviceTest {
         waitForSave("export")
         assertEquals(2, runBlocking { Gallery.list(context) }.size - (saved.size - 1))
     }
+
+    private fun asset(name: String): Uri {
+        val out = File(context.cacheDir, name)
+        InstrumentationRegistry.getInstrumentation().context.assets.open(name).use { i -> out.outputStream().use { i.copyTo(it) } }
+        return Uri.fromFile(out)
+    }
+
+    @Test fun soundIsMixedAndKept() = runBlocking {
+        val clip = MediaProbe.clip(context, asset("sound.mp4"))
+        assertTrue(clip.hasAudio)
+        // The clip is muted, so only the music should be heard: silent for a second, then looping with a fade at the end.
+        val music = MediaProbe.sound(context, asset("music.m4a"), atMs = 1_000).copy(loop = true, fadeOutMs = 500)
+        val muted = Exporter.project(context, Project(clips = listOf(clip.copy(volume = 0f)), sounds = listOf(music)), ExportOptions(shortSide = 360)) {}
+        val p = QuickTools.peaks(context, Uri.fromFile(muted), 30)
+        println("AndroEdit: music levels ${p.joinToString(" ") { "%.2f".format(it) }}")
+        assertTrue("silent before the music starts", p.slice(1..7).max() < 0.02f)
+        assertTrue("music plays, and loops", p.slice(12..18).min() > 0.05f && p.slice(20..23).min() > 0.05f)
+        assertTrue("fades out", p[29] < p[20] * 0.6f)
+
+        val halfSpeed = Exporter.project(context, Project(clips = listOf(clip.copy(speed = 2f, volume = 2f))), ExportOptions(shortSide = 360)) {}
+        val v = MediaProbe.video(context, Uri.fromFile(halfSpeed))
+        assertTrue(v.hasAudio)
+        assertEquals(1_500.0, v.durationMs.toDouble(), 200.0)
+
+        val mask = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
+        Canvas(mask).drawRect(20f, 20f, 120f, 60f, Paint().apply { color = Color.WHITE })
+        val r = RegionRemover.video(context, Uri.parse(clip.uri), mask, 0, 100_000) {}
+        assertTrue("clean-up keeps the sound", !r.lostSound && MediaProbe.video(context, Uri.fromFile(r.file)).hasAudio)
+        val m4a = QuickTools.extractSound(context, Uri.parse(clip.uri), 500, 2_000) {}
+        assertEquals(1_500.0, MediaProbe.sound(context, Uri.fromFile(m4a), 0).sourceMs.toDouble(), 150.0)
+    }
+
+    @Test fun facesAreFound() = runBlocking {
+        val clip = MediaProbe.clip(context, asset("face.jpg"))
+        val covers = QuickTools.coverFaces(context, Project(clips = listOf(clip))) {}
+        assertEquals(1, covers.size)
+        val k = covers[0].coverAt(100)
+        println("AndroEdit: face at %.2f, %.2f".format(k.x, k.y))
+        assertEquals(0.43f, k.x, 0.08f)
+        assertEquals(0.22f, k.y, 0.10f)
+    }
 }
