@@ -105,7 +105,8 @@ internal class VideoTap(context: Context, uri: String, private val patienceMs: L
 
     /** Makes [texture] show the frame for [us]. False means the decoder didn't deliver it in time. */
     fun show(us: Long): Boolean {
-        if (us < shownUs - 1_000 || (shownUs != Long.MIN_VALUE && us > shownUs + 1_500_000) || (shownUs == Long.MIN_VALUE && us > 300_000 && !inputDone && extractor.sampleTime < us - 1_500_000)) jump(us)
+        // Going back, or far ahead, is quicker from the nearest key frame than by decoding everything in between.
+        if (if (hasFrame) us < shownUs - 1_000 || us > shownUs + 1_500_000 else held < 0 && !inputDone && extractor.sampleTime < us - 1_500_000) jump(us)
         val deadline = System.nanoTime() + patienceMs * 1_000_000
         while (System.nanoTime() < deadline) {
             // The held frame is shown only once the one after it turns out to be too late.

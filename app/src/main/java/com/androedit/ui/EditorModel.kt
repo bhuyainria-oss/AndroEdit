@@ -97,6 +97,8 @@ class EditorModel(private val app: Application, initial: Project, private val on
     var snapLine by mutableStateOf<Long?>(null)
         private set
     private var held: Project? = null
+    private var lateAt = -1L
+    private var lateTries = 0
 
     /** Goes up when a picture has been prepared in the background and should be drawn again. */
     var redraw by mutableIntStateOf(0)
@@ -105,7 +107,13 @@ class EditorModel(private val app: Application, initial: Project, private val on
     private var lastEditAt = 0L
 
     init {
-        stage.onLate = { scope.launch(Dispatchers.Main) { delay(120); if (!playing) { stale = true; seek(positionMs) } } }
+        stage.onLate = {
+            scope.launch(Dispatchers.Main) {
+                delay(120)
+                if (lateAt != positionMs) { lateAt = positionMs; lateTries = 0 }
+                if (!playing && lateTries++ < 4) { stale = true; seek(positionMs) }
+            }
+        }
         scope.launch {
             val o = MediaVault.open(app, initial)
             missing = o.missing
