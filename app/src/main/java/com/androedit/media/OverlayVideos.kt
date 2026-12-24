@@ -34,13 +34,16 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /** The project as the effects should see it. The editor swaps it while playing, so a drag shows without rebuilding. */
-class Stage(@Volatile var project: Project)
+class Stage(@Volatile var project: Project) {
+    /** Called from a worker thread when the preview had to go on without an overlay frame that wasn't ready. */
+    @Volatile var onLate: (() -> Unit)? = null
+}
 
 /**
  * Decodes one video straight into a GL texture, in step with whatever time is asked for. Media3 can also layer videos,
  * but its preview of several video tracks is still unfinished; this works the same way in the preview and the export.
  */
-internal class VideoTap(context: Context, uri: String) {
+internal class VideoTap(context: Context, uri: String, private val patienceMs: Long) {
     private val extractor = MediaExtractor()
     private val codec: MediaCodec
     private val format: MediaFormat
@@ -97,27 +100,29 @@ internal class VideoTap(context: Context, uri: String) {
         shownUs = Long.MIN_VALUE
     }
 
-    /** Makes [texture] show the frame for [us]. */
-    fun show(us: Long) {
+    /** False until the first frame has arrived; before that the texture holds nothing useful. */
+    val hasFrame get() = shownUs != Long.MIN_VALUE
+
+    /** Makes [texture] show the frame for [us]. False means the decoder didn't deliver it in time. */
+    fun show(us: Long): Boolean {
         if (us < shownUs - 1_000 || (shownUs != Long.MIN_VALUE && us > shownUs + 1_500_000) || (shownUs == Long.MIN_VALUE && us > 300_000 && !inputDone && extractor.sampleTime < us - 1_500_000)) jump(us)
-        val deadline = System.nanoTime() + 3_000_000_000
+        val deadline = System.nanoTime() + patienceMs * 1_000_000
         while (System.nanoTime() < deadline) {
             // The held frame is shown only once the one after it turns out to be too late.
-            if (held >= 0 && heldUs > us && shownUs != Long.MIN_VALUE) return
-            if (held >= 0 && heldUs > us) { draw(); return }
-            if (outputDone) { if (held >= 0) draw(); return }
+            if (held >= 0 && heldUs > us) return if (hasFrame) true else draw()
+            if (outputDone) return if (held >= 0) draw() else true
             val next = pull() ?: continue
             if (held >= 0) {
                 if (next.second > us) {
-                    draw()
+                    val drawn = draw()
                     held = next.first; heldUs = next.second
-                    return
+                    return drawn
                 }
                 codec.releaseOutputBuffer(held, false)
             }
             held = next.first; heldUs = next.second
         }
-        Log.w("AndroEdit", "Overlay decoder is behind")
+        return false
     }
 
     /** The next decoded frame, or null if none is ready yet. */
@@ -137,12 +142,12 @@ internal class VideoTap(context: Context, uri: String) {
         return o to info.presentationTimeUs
     }
 
-    private fun draw() {
+    private fun draw(): Boolean {
         arrived.drainPermits()
         codec.releaseOutputBuffer(held, true)
-        shownUs = heldUs
         held = -1
-        if (!arrived.tryAcquire(1, TimeUnit.SECONDS)) return
+        if (!arrived.tryAcquire(patienceMs, TimeUnit.MILLISECONDS)) return false
+        shownUs = heldUs
         frames.updateTexImage()
         frames.getTransformMatrix(matrix)
         target.use {
@@ -153,6 +158,7 @@ internal class VideoTap(context: Context, uri: String) {
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         }
         GlUtil.checkGlError()
+        return true
     }
 
     fun release() {
@@ -221,7 +227,7 @@ void main() {
             val name = l.id + l.uri
             if (name in broken) return
             val tap = try {
-                taps[l.id] ?: VideoTap(context, l.uri).also { taps[l.id] = it }
+                taps[l.id] ?: VideoTap(context, l.uri, if (forPreview) 2_500 else 20_000).also { taps[l.id] = it }
             } catch (e: Exception) {
                 // One unreadable overlay must not stop the whole video.
                 Log.e("AndroEdit", "Overlay can't be opened", e)
@@ -229,7 +235,13 @@ void main() {
                 return
             }
             tap.lastUsed = timeUs / 1000
-            tap.show((l.trimMs * 1000 + timeUs - l.startMs * 1000).coerceAtLeast(0))
+            if (!tap.show((l.trimMs * 1000 + timeUs - l.startMs * 1000).coerceAtLeast(0))) {
+                // An export must never miss a frame silently. A preview goes on, and asks to be drawn again.
+                if (!forPreview) throw VideoFrameProcessingException("This phone couldn't decode the overlay video in time.")
+                Log.w("AndroEdit", "An overlay frame came too late")
+                stage.onLate?.invoke()
+            }
+            if (!tap.hasFrame) return
             val mask = if (l.cutout.mode == KeyMode.PERSON) masks.getOrPut(l.id) { PersonMask(if (forPreview) 2 else 1) }.also { it.update(tap.texture, tap.width, tap.height) } else null
 
             val halfW = l.size / 2

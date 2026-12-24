@@ -277,8 +277,8 @@ class StudioTest {
         }
         var seen = colours()
         val began = System.currentTimeMillis()
-        while ((seen["blue"] ?: 0) < 20 && System.currentTimeMillis() - began < 20_000) { Thread.sleep(1_500); seen = colours() }
-        say("preview colours $seen")
+        while (((seen["blue"] ?: 0) < 20 || (seen["white"] ?: 0) < 20) && System.currentTimeMillis() - began < 20_000) { Thread.sleep(1_500); seen = colours() }
+        say("preview colours $seen after ${System.currentTimeMillis() - began} ms")
         assertTrue("main video shows", (seen["blue"] ?: 0) >= 20)
         assertTrue("overlay shows", (seen["white"] ?: 0) >= 20)
 

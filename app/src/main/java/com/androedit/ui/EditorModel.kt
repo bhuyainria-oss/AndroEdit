@@ -105,6 +105,7 @@ class EditorModel(private val app: Application, initial: Project, private val on
     private var lastEditAt = 0L
 
     init {
+        stage.onLate = { scope.launch(Dispatchers.Main) { delay(120); if (!playing) { stale = true; seek(positionMs) } } }
         scope.launch {
             val o = MediaVault.open(app, initial)
             missing = o.missing

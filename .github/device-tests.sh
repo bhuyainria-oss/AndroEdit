@@ -31,7 +31,7 @@ for full in StudioTest#{editorTools,overlayFollowsItsKeyframes,greenScreenDisapp
       sleep 4
     fi
     adb logcat -d > "$OUT/$t.log"
-    detail=$( (grep -hE 'stack=' -A4 "$OUT/$t.txt"; grep -hE ' E AndroEdit *: ' "$OUT/$t.log" | cut -c32- | head -14; grep -hE ' (CompositionPlayer|AudioTrack|AudioFlinger|PlaybackVideo[A-Za-z]*) *: ' "$OUT/$t.log" | cut -c20- | head -30; grep -hoE 'AndroEdit: .*' "$OUT/$t.log" | grep -vE 'blank after|\bat ' | sort -u; grep -hE ' (CompositionPlayer|PlaybackVideoGraphWrapper|DefaultVideoFrameProcessor|SurfaceView|FinalShader[A-Za-z]*): ' "$OUT/$t.log" | cut -c20- | head -28; grep -hE 'FATAL EXCEPTION| E (Transformer|CompositionPlayer|ExoPlayer|GlUtil|GlProgram|VFP)' -A10 "$OUT/$t.log") | head -60 | cut -c1-420)
+    detail=$( (grep -hE 'stack=' -A4 "$OUT/$t.txt"; grep -hE ' [EW] AndroEdit *: ' "$OUT/$t.log" | cut -c32- | head -14; grep -hE ' (CompositionPlayer|AudioTrack|AudioFlinger|PlaybackVideo[A-Za-z]*) *: ' "$OUT/$t.log" | cut -c20- | head -30; grep -hoE 'AndroEdit: .*' "$OUT/$t.log" | grep -vE 'blank after|\bat ' | sort -u; grep -hE ' (CompositionPlayer|PlaybackVideoGraphWrapper|DefaultVideoFrameProcessor|SurfaceView|FinalShader[A-Za-z]*): ' "$OUT/$t.log" | cut -c20- | head -28; grep -hE 'FATAL EXCEPTION| E (Transformer|CompositionPlayer|ExoPlayer|GlUtil|GlProgram|VFP)' -A10 "$OUT/$t.log") | head -60 | cut -c1-420)
     [ -z "$detail" ] && detail=$(tail -25 "$OUT/$t.log" | cut -c1-240)
     detail=${detail//'%'/'%25'}; detail=${detail//$'\r'/}; detail=${detail//$'\n'/'%0A'}
     echo "::error title=$t (exit $code, ${took}s)::$detail"
