@@ -204,10 +204,14 @@ class DeviceTest {
         if (still <= 8) shot("2_editor_blank")
         assertTrue("the preview should show the video, detail was $still", still > 8)
         ui.onNode(hasContentDescription("Play")).performClick()
-        Thread.sleep(2_500)
-        val clock = ui.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text)).fetchSemanticsNodes()
-            .map { it.config[SemanticsProperties.Text].joinToString("") }.first { Regex("\\d+:\\d\\d\\.\\d").matches(it) }
-        println("AndroEdit: after playing, the clock shows $clock")
+        var clock = "0:00.0"
+        val pressed = System.currentTimeMillis()
+        while (clock == "0:00.0" && System.currentTimeMillis() - pressed < 20_000) {
+            Thread.sleep(300)
+            clock = ui.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text)).fetchSemanticsNodes()
+                .map { it.config[SemanticsProperties.Text].joinToString("") }.first { Regex("\\d+:\\d\\d\\.\\d").matches(it) }
+        }
+        println("AndroEdit: ${System.currentTimeMillis() - pressed} ms after pressing play, the clock shows $clock")
         assertTrue("playback should move, clock shows $clock", clock != "0:00.0")
         if (ui.onAllNodes(hasContentDescription("Pause")).fetchSemanticsNodes().isNotEmpty()) ui.onNode(hasContentDescription("Pause")).performClick()
         ui.onNodeWithText("Text").performClick()

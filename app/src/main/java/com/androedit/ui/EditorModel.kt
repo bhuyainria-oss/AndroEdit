@@ -63,7 +63,7 @@ class EditorModel(private val app: Application, initial: Project, private val sc
     val peaks = mutableStateMapOf<String, FloatArray>()
 
     private var player: CompositionPlayer? = null
-    private var surface: SurfaceView? = null
+    private var listener: Player.Listener? = null
     private var built: Any? = null
     private var buildJob: Job? = null
     private var seekJob: Job? = null
@@ -110,10 +110,9 @@ class EditorModel(private val app: Application, initial: Project, private val sc
     // ---- Preview --------------------------------------------------------------------------
 
     fun attach(view: SurfaceView) {
-        surface = view
         if (player == null) {
             player = CompositionPlayer.Builder(app).build().also { p ->
-                p.addListener(object : Player.Listener {
+                val l = object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying; if (isPlaying) tick() }
                     override fun onPlaybackStateChanged(state: Int) {
                         if (state == Player.STATE_ENDED) { p.pause(); positionMs = max(0, project.durationMs - 1) }
@@ -123,7 +122,9 @@ class EditorModel(private val app: Application, initial: Project, private val sc
                         message = "The preview stopped (${error.errorCodeName}). Your edit is safe."
                         built = null
                     }
-                })
+                }
+                p.addListener(l)
+                listener = l
             }
         }
         player?.setVideoSurfaceView(view)
@@ -133,9 +134,12 @@ class EditorModel(private val app: Application, initial: Project, private val sc
 
     fun release() {
         listOf(buildJob, seekJob, tickJob, saveJob).forEach { it?.cancel() }
-        player?.release()
+        player?.let { p ->
+            listener?.let(p::removeListener)
+            p.release()
+        }
         player = null
-        surface = null
+        listener = null
         built = null
         onSave(project)
     }
