@@ -24,9 +24,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import javax.imageio.ImageIO
 import kotlin.math.abs
 
 class ModelTest {
@@ -140,15 +138,55 @@ class ModelTest {
         fun frame(k: Int) = IntArray(w * h) { i -> val x = i % w; val y = i / w; (0xFF shl 24) or ((x * 2 + k * 20).coerceAtMost(255) shl 16) or (y * 3 shl 8) or ((x + y) and 255) }
         val out = ByteArrayOutputStream()
         GifEncoder(out, w, h).apply { start(listOf(frame(0), frame(3))); repeat(4) { frame(frame(it), 100) }; finish() }
-        val reader = ImageIO.getImageReadersByFormatName("gif").next().apply { input = ImageIO.createImageInputStream(ByteArrayInputStream(out.toByteArray())) }
-        assertEquals(4, reader.getNumImages(true))
-        for (k in 0 until 4) {
-            val got = reader.read(k)
+        val decoded = decodeGif(out.toByteArray(), w, h)
+        assertEquals(4, decoded.size)
+        decoded.forEachIndexed { k, got ->
             val want = frame(k)
             var err = 0L
-            for (y in 0 until h) for (x in 0 until w) for (s in listOf(16, 8, 0)) err += abs((got.getRGB(x, y) shr s and 255) - (want[y * w + x] shr s and 255))
+            for (i in got.indices) for (s in listOf(16, 8, 0)) err += abs((got[i] shr s and 255) - (want[i] shr s and 255))
             assertTrue("frame $k off by ${err / (3.0 * w * h)}", err / (3.0 * w * h) < 14)
         }
+    }
+
+    /** A minimal reader for the files the encoder writes, following the GIF89a specification. */
+    private fun decodeGif(d: ByteArray, w: Int, h: Int): List<IntArray> {
+        fun u(i: Int) = d[i].toInt() and 255
+        assertEquals("GIF89a", String(d, 0, 6))
+        val palette = IntArray(256) { (u(13 + it * 3) shl 16) or (u(14 + it * 3) shl 8) or u(15 + it * 3) }
+        var at = 13 + 768
+        val frames = mutableListOf<IntArray>()
+        while (u(at) != 0x3B) {
+            if (u(at) == 0x21) { at += 2; while (u(at) != 0) at += u(at) + 1; at++; continue }
+            assertEquals(0x2C, u(at))
+            at += 10
+            assertEquals(8, u(at++))
+            val data = ByteArrayOutputStream()
+            while (u(at) != 0) { data.write(d, at + 1, u(at)); at += u(at) + 1 }
+            at++
+            val bytes = data.toByteArray()
+            var bit = 0
+            fun code(size: Int): Int { var v = 0; for (k in 0 until size) { v = v or ((bytes[bit shr 3].toInt() shr (bit and 7) and 1) shl k); bit++ }; return v }
+            val px = ArrayList<Int>(w * h)
+            var size = 9
+            val table = ArrayList<IntArray>()
+            fun reset() { table.clear(); repeat(258) { table += intArrayOf(it) }; size = 9 }
+            reset()
+            var prev: IntArray? = null
+            while (true) {
+                val c = code(size)
+                if (c == 256) { reset(); prev = null; continue }
+                if (c == 257) break
+                val p = prev
+                val entry = if (c < table.size) table[c] else p!! + p[0]
+                if (p != null && table.size < 4096) table += p + entry[0]
+                if (table.size == (1 shl size) && size < 12) size++
+                entry.forEach { px += palette[it] }
+                prev = entry
+            }
+            assertEquals(w * h, px.size)
+            frames += px.toIntArray()
+        }
+        return frames
     }
 
     @Test fun faceCoversFollowOneFaceEach() {
