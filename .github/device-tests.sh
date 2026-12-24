@@ -41,10 +41,11 @@ for full in StudioTest#{editorTools,overlayFollowsItsKeyframes,greenScreenDisapp
 done
 adb pull /sdcard/Android/data/$APP/files/shots . || true
 # The release build is shrunk, which can break things the debug build doesn't show: open it on a real video.
-./gradlew assembleRelease -Pandroid.injected.build.abi=x86_64 || exit 1
+./gradlew assembleRelease || exit 1
 adb uninstall $APP >/dev/null
 adb install app/build/outputs/apk/release/app-release.apk || failed=1
 id=$(adb shell content query --uri content://media/external/video/media --projection _id | grep -oE '_id=[0-9]+' | tail -1 | cut -d= -f2)
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1
 adb logcat -c
 adb shell am start -W -n $APP/.MainActivity -a android.intent.action.SEND -d content://media/external/video/media/$id -t video/mp4 --eu android.intent.extra.STREAM content://media/external/video/media/$id --grant-read-uri-permission
 sleep 12

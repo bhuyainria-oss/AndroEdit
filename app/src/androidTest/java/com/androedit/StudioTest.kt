@@ -253,7 +253,12 @@ class StudioTest {
         return b.copy(Bitmap.Config.ARGB_8888, false)
     }
 
-    private fun tap(text: String) = ui.onAllNodesWithText(text).onFirst().performScrollTo().performClick()
+    private fun tap(text: String) {
+        ui.waitForIdle()
+        val node = ui.onAllNodesWithText(text).onFirst()
+        runCatching { node.performScrollTo() }  // some buttons sit outside any scrolling row
+        node.performClick()
+    }
 
     @Test fun editorTools() {
         val app = ViewModelProvider(ui.activity)[AppModel::class.java]
