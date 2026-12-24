@@ -16,6 +16,14 @@ import java.nio.ByteBuffer
 import kotlin.math.max
 
 private const val WAIT_US = 10_000L
+private const val STALL_MS = 20_000L
+
+/** Some phone codecs stop responding instead of reporting an error. This turns that into a failure we can show. */
+private class StallGuard(private val message: String) {
+    private var last = System.nanoTime()
+    fun progress() { last = System.nanoTime() }
+    fun check() { if ((System.nanoTime() - last) / 1_000_000 > STALL_MS) throw IOException(message) }
+}
 
 private fun Image.copy(packed: ByteBuffer, w: Int, h: Int, x: Int, y: Int, toPacked: Boolean) = NativeFill.copyPlanes(
     packed, w, h, planes[0].buffer, planes[0].rowStride, planes[1].buffer, planes[2].buffer,
@@ -69,7 +77,9 @@ class FrameReader(context: Context, uri: Uri) : Closeable {
 
     /** The next frame's time in microseconds, or -1 at the end. */
     fun read(into: ByteBuffer): Long {
+        val guard = StallGuard("This phone's video decoder stopped responding.")
         while (!outputDone) {
+            guard.check()
             if (!inputDone) {
                 val i = codec.dequeueInputBuffer(0)
                 if (i >= 0) {
@@ -80,12 +90,14 @@ class FrameReader(context: Context, uri: Uri) : Closeable {
                     } else {
                         codec.queueInputBuffer(i, 0, n, extractor.sampleTime, 0)
                         extractor.advance()
+                        guard.progress()
                     }
                 }
             }
             val o = codec.dequeueOutputBuffer(info, WAIT_US)
             if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) outputFormat = codec.outputFormat
             if (o < 0) continue
+            guard.progress()
             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
             if (info.size == 0 || info.presentationTimeUs < skipBeforeUs) {
                 codec.releaseOutputBuffer(o, false)
@@ -177,7 +189,9 @@ class FrameWriter(
     }
 
     fun write(frame: ByteBuffer, timeUs: Long) {
+        val guard = StallGuard(ENCODER_STALL)
         while (true) {
+            guard.check()
             val i = codec.dequeueInputBuffer(WAIT_US)
             if (i >= 0) {
                 val image = codec.getInputImage(i) ?: throw IOException("This phone's encoder doesn't accept frames.")
@@ -191,7 +205,9 @@ class FrameWriter(
     }
 
     private fun drain(untilEnd: Boolean) {
+        val guard = StallGuard(ENCODER_STALL)
         while (true) {
+            guard.check()
             val o = codec.dequeueOutputBuffer(info, if (untilEnd) WAIT_US else 0)
             when {
                 o == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!untilEnd) return
@@ -202,6 +218,7 @@ class FrameWriter(
                     started = true
                 }
                 o >= 0 -> {
+                    guard.progress()
                     val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
                     if (info.size > 0 && !config) muxer.writeSampleData(videoTrack, codec.getOutputBuffer(o)!!, info)
                     codec.releaseOutputBuffer(o, false)
@@ -227,7 +244,9 @@ class FrameWriter(
     val lostSound get() = soundFrom != null && sound == null
 
     fun finish() {
+        val guard = StallGuard(ENCODER_STALL)
         while (true) {
+            guard.check()
             val i = codec.dequeueInputBuffer(WAIT_US)
             if (i >= 0) { codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); break }
             drain(false)
@@ -254,4 +273,6 @@ class FrameWriter(
         sound?.release()
         runCatching { muxer.release() }
     }
+
+    private companion object { const val ENCODER_STALL = "This phone's video encoder stopped responding." }
 }

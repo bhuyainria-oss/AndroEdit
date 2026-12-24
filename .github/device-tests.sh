@@ -1,14 +1,35 @@
 #!/usr/bin/env bash
-# Runs the tests on a connected device and collects screenshots and logs, even when a test fails.
-adb logcat -c
-./gradlew installDebug installDebugAndroidTest
-adb shell pm grant com.androedit android.permission.POST_NOTIFICATIONS || true
-adb shell am instrument -w -r com.androedit.test/androidx.test.runner.AndroidJUnitRunner | tee instrument.txt
-adb logcat -d > logcat.txt
-mkdir -p shots app/build/outputs/androidTest-results
-adb pull /sdcard/Android/data/com.androedit/files/shots . || true
-grep -hE 'AndroEdit:' logcat.txt | while read -r line; do echo "::notice title=Measured::${line##*AndroEdit: }"; done
-if ! grep -q '^OK (' instrument.txt; then
-  { echo '<failure'; grep -E 'INSTRUMENTATION_STATUS: (test|stack)=|^Error|Exception|FAILURES' -A5 instrument.txt | head -60; } > app/build/outputs/androidTest-results/failure.xml
-  exit 1
-fi
+# Runs each device test on its own, so that one stuck test cannot hide the others.
+APP=com.androedit
+OUT=app/build/outputs/androidTest-results
+mkdir -p shots "$OUT"
+./gradlew installDebug installDebugAndroidTest || exit 1
+adb shell pm grant $APP android.permission.POST_NOTIFICATIONS || true
+failed=0
+: > logcat.txt
+for t in removesALogoFromAMovingShot quickToolsWork exportsAFullProject screens; do
+  adb logcat -c
+  began=$SECONDS
+  timeout 420 adb shell am instrument -w -r -e class $APP.DeviceTest#$t $APP.test/androidx.test.runner.AndroidJUnitRunner > "$OUT/$t.txt" 2>&1
+  code=$?
+  took=$((SECONDS - began))
+  if grep -q '^OK (' "$OUT/$t.txt"; then
+    echo "::notice title=$t::passed in ${took}s. $(adb logcat -d | grep -oE 'AndroEdit: .*' | sort -u | tr '\n' ' ')"
+  else
+    failed=1
+    if [ $code = 124 ]; then
+      pid=$(adb shell pidof $APP | tr -d '\r')
+      adb shell "kill -3 $pid" || true
+      sleep 4
+    fi
+    adb logcat -d > "$OUT/$t.log"
+    detail=$( (grep -E 'stack=|^Error|INSTRUMENTATION_RESULT' -A9 "$OUT/$t.txt"; grep -hE 'FATAL EXCEPTION| E (Transformer|CompositionPlayer|ExoPlayer|GlUtil|GlProgram|VFP)' -A10 "$OUT/$t.log") | head -45 | cut -c1-260)
+    [ -z "$detail" ] && detail=$(tail -25 "$OUT/$t.log" | cut -c1-240)
+    detail=${detail//'%'/'%25'}; detail=${detail//$'\r'/}; detail=${detail//$'\n'/'%0A'}
+    echo "::error title=$t (exit $code, ${took}s)::$detail"
+    adb shell am force-stop $APP
+  fi
+  adb logcat -d >> logcat.txt
+done
+adb pull /sdcard/Android/data/$APP/files/shots . || true
+exit $failed
