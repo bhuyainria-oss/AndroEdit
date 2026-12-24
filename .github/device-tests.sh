@@ -23,7 +23,7 @@ for t in removesALogoFromAMovingShot quickToolsWork exportsAFullProject screens;
       sleep 4
     fi
     adb logcat -d > "$OUT/$t.log"
-    detail=$( (grep -E 'stack=|^Error|INSTRUMENTATION_RESULT' -A9 "$OUT/$t.txt"; grep -hE 'FATAL EXCEPTION| E (Transformer|CompositionPlayer|ExoPlayer|GlUtil|GlProgram|VFP)' -A10 "$OUT/$t.log") | head -45 | cut -c1-260)
+    detail=$( (grep -hE 'stack=' -A4 "$OUT/$t.txt"; grep -hoE 'AndroEdit: .*' "$OUT/$t.log" | sort -u; grep -hE ' (CompositionPlayer|PlaybackVideoGraphWrapper|DefaultVideoFrameProcessor|SurfaceView|FinalShader[A-Za-z]*): ' "$OUT/$t.log" | cut -c20- | head -28; grep -hE 'FATAL EXCEPTION| E (Transformer|CompositionPlayer|ExoPlayer|GlUtil|GlProgram|VFP)' -A10 "$OUT/$t.log") | head -60 | cut -c1-420)
     [ -z "$detail" ] && detail=$(tail -25 "$OUT/$t.log" | cut -c1-240)
     detail=${detail//'%'/'%25'}; detail=${detail//$'\r'/}; detail=${detail//$'\n'/'%0A'}
     echo "::error title=$t (exit $code, ${took}s)::$detail"

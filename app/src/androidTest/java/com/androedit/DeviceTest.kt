@@ -186,8 +186,20 @@ class DeviceTest {
         ui.runOnUiThread { app.newProject(listOf(a, b)) }
         ui.waitUntil(20_000) { ui.onAllNodesWithText("Export").fetchSemanticsNodes().isNotEmpty() }
         Thread.sleep(3_000)
-        val still = detail(shot("2_editor")!!)
-        println("AndroEdit: preview detail ${"%.1f".format(still)}")
+        shot("2_editor")
+        var still = 0.0
+        val began = System.currentTimeMillis()
+        while (still <= 8 && System.currentTimeMillis() - began < 15_000) {
+            val b0 = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()!!.copy(Bitmap.Config.ARGB_8888, false)
+            still = detail(b0)
+            if (still <= 8) {
+                val rows = (0 until 25).joinToString(" ") { r -> val y = r * b0.height / 25 + 5; Integer.toHexString(b0.getPixel(b0.width / 2, y) and 0xFFFFFF) }
+                println("AndroEdit: blank after ${System.currentTimeMillis() - began} ms, middle column: $rows")
+                Thread.sleep(3_000)
+            }
+        }
+        println("AndroEdit: preview detail ${"%.1f".format(still)} after ${System.currentTimeMillis() - began} ms, message: ${app.message}")
+        if (still <= 8) shot("2_editor_blank")
         assertTrue("the preview should show the video, detail was $still", still > 8)
         ui.onNode(hasContentDescription("Play")).performClick()
         Thread.sleep(2_500)
