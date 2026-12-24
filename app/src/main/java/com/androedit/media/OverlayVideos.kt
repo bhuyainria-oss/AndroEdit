@@ -162,12 +162,6 @@ internal class VideoTap(context: Context, uri: String, private val patienceMs: L
         return true
     }
 
-    fun trace(): String {
-        val px = java.nio.ByteBuffer.allocateDirect(4)
-        target.use { GLES20.glReadPixels(width / 2, height / 2, 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, px) }
-        return "shown $shownUs held $held/$heldUs ends $inputDone/$outputDone pixel ${(0..3).map { px.get(it).toInt() and 255 }} codec ${codec.name}"
-    }
-
     fun release() {
         runCatching { codec.stop() }
         codec.release()
@@ -211,7 +205,6 @@ void main() {
         private val masks = HashMap<String, PersonMask>()
         private var w = 1
         private var h = 1
-        private var traced = 0
 
         override fun configure(inputWidth: Int, inputHeight: Int): Size { w = inputWidth; h = inputHeight; return Size(w, h) }
 
@@ -223,7 +216,6 @@ void main() {
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
                 val ms = presentationTimeUs / 1000
                 val visible = stage.project.layers.filter { it.kind == LayerKind.VIDEO && it.visibleAt(ms) }
-                if (traced++ < 3) Log.i("AndroEdit", "overlay draw $traced time $presentationTimeUs size ${w}x$h visible ${visible.size} preview $forPreview")
                 for (l in visible) paint(l.at(ms), presentationTimeUs)
                 // Decoders are scarce on phones, so ones that are no longer needed go straight away.
                 val stale = taps.keys.filter { id -> visible.none { it.id == id } && ms - taps.getValue(id).lastUsed !in 0..400 }
@@ -250,7 +242,6 @@ void main() {
                 Log.w("AndroEdit", "An overlay frame came too late")
                 stage.onLate?.invoke()
             }
-            if (traced <= 3) Log.i("AndroEdit", "overlay frame ${tap.trace()}")
             if (!tap.hasFrame) return
             val mask = if (l.cutout.mode == KeyMode.PERSON) masks.getOrPut(l.id) { PersonMask(if (forPreview) 2 else 1) }.also { it.update(tap.texture, tap.width, tap.height) } else null
 

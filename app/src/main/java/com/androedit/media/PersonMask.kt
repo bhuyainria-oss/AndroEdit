@@ -14,7 +14,15 @@ import java.nio.ByteOrder
 /** A texture that can be drawn into. Every GL object here must be used on the thread that made it. */
 internal class GlTarget(val width: Int, val height: Int) {
     val texture = GlUtil.createTexture(width, height, false)
-    private val frameBuffer = GlUtil.createFboForTexture(texture)
+    private val frameBuffer: Int
+
+    init {
+        // Making a frame buffer also binds it. Targets are made in the middle of drawing, so the output has to be put back.
+        val old = IntArray(1)
+        GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, old, 0)
+        frameBuffer = GlUtil.createFboForTexture(texture)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, old[0])
+    }
 
     /** Runs [draw] with this as the output, then puts the previous output back. */
     inline fun use(draw: () -> Unit) {

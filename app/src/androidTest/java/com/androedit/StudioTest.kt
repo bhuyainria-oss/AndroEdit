@@ -108,9 +108,9 @@ class StudioTest {
         val top = video("top.mp4", 90) { _, _, t -> if (t < 30) red else white }
         val l = MediaProbe.overlay(context, top, 500, 2_500).copy(corner = 0f, size = 0.3f, y = 0.5f, poses = listOf(Pose(500, x = 0.2f, y = 0.5f, size = 0.3f), Pose(2_500, x = 0.8f, y = 0.5f, size = 0.3f)))
         val out = export(Project(clips = listOf(main), layers = listOf(l)))
-        val seen = listOf(200L to 0.2f, 700L to 0.2f, 700L to 0.8f, 1_350L to 0.45f, 2_700L to 0.8f, 2_700L to 0.2f).map { (ms, x) -> name(frame(out, ms).near(x, 0.5f)) }
+        val seen = listOf(200L to 0.2f, 510L to 0.2f, 700L to 0.2f, 700L to 0.8f, 1_350L to 0.45f, 2_700L to 0.8f, 2_700L to 0.2f).map { (ms, x) -> name(frame(out, ms).near(x, 0.5f)) }
         say("overlay colours $seen")
-        assertEquals(listOf("blue", "red", "blue", "red", "white", "blue"), seen)
+        assertEquals(listOf("blue", "red", "red", "blue", "red", "white", "blue"), seen)
         assertEquals(3_000.0, MediaProbe.video(context, out).durationMs.toDouble(), 100.0)
     }
 
@@ -280,7 +280,7 @@ class StudioTest {
         while (((seen["blue"] ?: 0) < 20 || (seen["white"] ?: 0) < 20) && System.currentTimeMillis() - began < 20_000) { Thread.sleep(1_500); seen = colours() }
         say("preview colours $seen after ${System.currentTimeMillis() - began} ms")
         assertTrue("main video shows", (seen["blue"] ?: 0) >= 20)
-        val overlayShown = (seen["white"] ?: 0) >= 20
+        assertTrue("the whole overlay shows from the first frame", (seen["white"] ?: 0) >= 200)
 
         // Keyframes
         ui.onNodeWithText("Video").performClick()
@@ -294,10 +294,6 @@ class StudioTest {
 
         for ((tool, name) in listOf("Sounds" to "s5_sounds", "Captions" to "s6_captions", "Template" to "s7_template")) { tap(tool); shot(name); tap("Done") }
 
-        val later = colours()
-        say("preview colours later $later")
-        val map = shot("s1_later")
-        for (r in 0 until 40) say("map %02d ".format(r) + (0 until 40).map { i -> name(map.getPixel(map.width * (i + 1) / 42, map.height * (r + 6) / 100)).let { if (it.length > 5) '?' else if (it == "black") '.' else it[0] } }.joinToString(""))
         // Press and hold the first clip, then carry it past the second.
         val y = ui.onNode(hasContentDescription("Transition: None")).fetchSemanticsNode().boundsInRoot.center.y
         ui.onRoot().performTouchInput {
@@ -309,7 +305,6 @@ class StudioTest {
         }
         ui.waitForIdle()
         shot("s8_reordered")
-        say("after the drag, on screen: ${ui.onAllNodes(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Text)).fetchSemanticsNodes().map { it.config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString("") }}, row at $y")
 
         // The moved clip is still chosen, so its tools are on screen.
         tap("Speed"); tap("Curve"); shot("s9_curve")
@@ -330,7 +325,6 @@ class StudioTest {
         assertTrue(saved.clips.any { it.isImage })
         assertTrue("the curve's middle point was raised", saved.clips.any { it.curve.size >= 3 && it.curve.maxOf { p -> p.speed } > 3f })
 
-        assertTrue("overlay shows", overlayShown)
         ui.runOnUiThread { app.open(Screen.UseTemplate(Template.builtIn.first())) }
         shot("s13_template")
         ui.onNodeWithText("Choose clips").assertExists()
