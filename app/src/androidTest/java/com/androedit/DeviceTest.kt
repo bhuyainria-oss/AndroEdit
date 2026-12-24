@@ -1,0 +1,186 @@
+package com.androedit
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.net.Uri
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.androedit.media.ExportOptions
+import com.androedit.media.Exporter
+import com.androedit.media.FrameReader
+import com.androedit.media.FrameWriter
+import com.androedit.media.MediaProbe
+import com.androedit.media.QuickTools
+import com.androedit.media.RegionRemover
+import com.androedit.media.Reverser
+import com.androedit.model.Backdrop
+import com.androedit.model.Layer
+import com.androedit.model.LayerKind
+import com.androedit.model.LayerMotion
+import com.androedit.model.Project
+import com.androedit.model.Ratio
+import com.androedit.model.Transition
+import com.androedit.model.VideoFx
+import com.androedit.ui.AppModel
+import com.androedit.ui.Screen
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.nio.ByteBuffer
+import kotlin.math.log10
+import kotlin.math.sin
+
+@RunWith(AndroidJUnit4::class)
+class DeviceTest {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    private val context: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val w = 640
+    private val h = 360
+
+    /** A textured scene that slides sideways, with or without a logo on top. */
+    private fun luma(x: Int, y: Int, t: Int): Int {
+        val u = x + 3.0 * t
+        val v = 110 + 45 * sin(u * 0.043) * sin(y * 0.061) + 28 * sin(u * 0.19 + y * 0.11) + 18 * sin(u * 0.41 - y * 0.27)
+        return v.toInt().coerceIn(16, 235)
+    }
+    private fun isLogo(x: Int, y: Int) = x in 440 until 590 && y in 290 until 330 && ((x - 440) / 14 % 2 == 0 || y in 306 until 314)
+
+    private fun video(name: String, frames: Int, logo: Boolean): Uri {
+        val out = File(context.cacheDir, name)
+        val f = ByteBuffer.allocateDirect(w * h * 3 / 2)
+        FrameWriter(context, out, w, h, 0, 6_000_000, 30f, null, null).use { writer ->
+            for (t in 0 until frames) {
+                f.clear()
+                for (y in 0 until h) for (x in 0 until w) f.put((if (logo && isLogo(x, y)) 235 else luma(x, y, t)).toByte())
+                for (y in 0 until h / 2) for (x in 0 until w / 2) f.put((128 + 20 * sin((x * 2 + 3.0 * t) * 0.02)).toInt().toByte())
+                for (y in 0 until h / 2) for (x in 0 until w / 2) f.put((128 + 16 * sin(y * 0.05)).toInt().toByte())
+                writer.write(f, t * 33_333L)
+            }
+            writer.finish()
+        }
+        return Uri.fromFile(out)
+    }
+
+    private fun shot(name: String) {
+        ui.waitForIdle()
+        Thread.sleep(900)
+        val b = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
+        val dir = File(context.getExternalFilesDir(null), "shots").apply { mkdirs() }
+        File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun removesALogoFromAMovingShot() = runBlocking {
+        val source = video("logo.mp4", 60, logo = true)
+        val mask = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        Canvas(mask).drawRect(434f, 284f, 596f, 336f, Paint().apply { color = Color.WHITE })
+        val began = System.currentTimeMillis()
+        val out = RegionRemover.video(context, source, mask, 0, 100_000) {}.file
+        println("AndroEdit: cleaned 60 frames in ${System.currentTimeMillis() - began} ms")
+        FrameReader(context, Uri.fromFile(out)).use { r ->
+            assertEquals(w, r.width)
+            assertEquals(h, r.height)
+            val f = ByteBuffer.allocateDirect(r.frameBytes)
+            var n = 0
+            var err = 0.0
+            var count = 0
+            while (r.read(f) >= 0) {
+                for (y in 286 until 334 step 2) for (x in 436 until 594 step 2) { val d = (f.get(y * w + x).toInt() and 255) - luma(x, y, n); err += d * d; count++ }
+                n++
+            }
+            assertEquals(60, n)
+            val psnr = 10 * log10(255.0 * 255 / (err / count))
+            println("AndroEdit: region PSNR $psnr dB")
+            assertTrue("the hidden background should come back, got $psnr dB", psnr > 27)
+        }
+    }
+
+    @Test fun exportsAFullProject() = runBlocking {
+        val uri = video("a.mp4", 60, logo = false)
+        val a = MediaProbe.clip(context, uri)
+        // Every effect and transition is used once, so each branch of the shader has to work.
+        val clips = VideoFx.entries.mapIndexed { i, fx ->
+            a.copy(
+                id = "c$i", startMs = 200, endMs = 700, fx = fx, look = if (i % 2 == 0) "teal" else "original", speed = if (i == 3) 2f else 1f,
+                rotation = if (i == 4) 90 else 0, flipH = i == 5, transition = Transition.entries[i % Transition.entries.size], transitionMs = 300,
+            )
+        }
+        val length = clips.sumOf { it.durationMs }
+        val p = Project(
+            clips = clips, ratio = Ratio.TALL, backdrop = Backdrop.BLUR,
+            layers = listOf(
+                Layer(kind = LayerKind.TEXT, startMs = 0, endMs = length, text = "Hello", motion = LayerMotion.POP),
+                Layer(kind = LayerKind.STICKER, startMs = 300, endMs = 2_000, text = "🎬", y = 0.2f, size = 0.2f),
+                Layer(kind = LayerKind.COVER, startMs = 0, endMs = length, x = 0.5f, y = 0.5f, pixelate = true),
+                Layer(kind = LayerKind.COVER, startMs = 0, endMs = length, x = 0.2f, y = 0.5f, round = true),
+            ),
+        )
+        val out = Exporter.project(context, p, ExportOptions(shortSide = 360)) {}
+        val v = MediaProbe.video(context, Uri.fromFile(out))
+        assertEquals(360, v.width)
+        assertEquals(640, v.height)
+        assertEquals(length.toDouble(), v.durationMs.toDouble(), 250.0)
+        MediaProbe.frame(context, Uri.fromFile(out), 1_000)?.let { b ->
+            val dir = File(context.getExternalFilesDir(null), "shots").apply { mkdirs() }
+            File(dir, "export_frame.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        Unit
+    }
+
+    @Test fun quickToolsWork() = runBlocking {
+        val uri = video("b.mp4", 60, logo = false)
+        val trimmed = QuickTools.trim(context, uri, 500, 1_500, false) {}
+        assertEquals(1_000.0, MediaProbe.video(context, Uri.fromFile(trimmed)).durationMs.toDouble(), 150.0)
+        val gif = QuickTools.gif(context, uri, 0, 500, 160, 8) {}
+        assertTrue(gif.length() > 1_000)
+        val back = Reverser.run(context, uri, 0, 5_000) {}
+        FrameReader(context, Uri.fromFile(back)).use { r ->
+            val f = ByteBuffer.allocateDirect(r.frameBytes)
+            r.read(f)
+            var err = 0.0
+            for (y in 0 until h step 8) for (x in 0 until w step 8) { val d = (f.get(y * w + x).toInt() and 255) - luma(x, y, 59); err += d * d }
+            assertTrue("the last frame should now be first", err / (w * h / 64) < 60)
+        }
+    }
+
+    @Test fun screens() {
+        shot("1_home")
+        val app = ViewModelProvider(ui.activity)[AppModel::class.java]
+        val a = video("logo2.mp4", 90, logo = true)
+        val b = video("c.mp4", 60, logo = false)
+        ui.runOnUiThread { app.newProject(listOf(a, b)) }
+        ui.waitUntil(20_000) { ui.onAllNodesWithText("Export").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(3_000)
+        shot("2_editor")
+        ui.onNodeWithText("Text").performClick()
+        shot("3_text")
+        ui.onNodeWithText("Done").performClick()
+        shot("4_layer")
+        ui.runOnUiThread { app.back(); app.open(Screen.Clean(a)) }
+        Thread.sleep(2_000)
+        shot("5_clean")
+        ui.runOnUiThread { app.back() }
+        ui.waitForIdle()
+        shot("6_home_draft")
+        ui.onAllNodesWithText("Collage").onFirst().performScrollTo()
+        shot("7_home_lower")
+        assertTrue(app.drafts.isNotEmpty())
+        ui.onNode(hasContentDescription("Saved files")).performScrollTo().performClick()
+        shot("8_library")
+    }
+}

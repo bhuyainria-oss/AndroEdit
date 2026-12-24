@@ -1,0 +1,910 @@
+#include "region_fill.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <functional>
+#include <thread>
+
+namespace regionfill {
+namespace {
+
+constexpr int kGrid = 8;        // spacing of motion nodes
+constexpr int kLevels = 4;      // pyramid levels for motion
+constexpr int kHalfWin = 7;     // half size of a motion window
+constexpr int kPatch = 3;       // half size of a synthesis patch
+
+inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+void parallelFor(int begin, int end, const std::function<void(int, int)>& body) {
+  int n = end - begin;
+  if (n <= 0) return;
+  int workers = std::min<int>(std::max(1u, std::thread::hardware_concurrency()), 4);
+  if (workers == 1 || n < workers * 2) { body(begin, end); return; }
+  std::vector<std::thread> pool;
+  for (int i = 0; i < workers; i++) {
+    int a = begin + int(int64_t(n) * i / workers), b = begin + int(int64_t(n) * (i + 1) / workers);
+    pool.emplace_back([&body, a, b] { body(a, b); });
+  }
+  for (auto& t : pool) t.join();
+}
+
+struct Plane {
+  int w = 0, h = 0;
+  std::vector<float> v;
+  void reset(int w_, int h_) { w = w_; h = h_; v.assign(size_t(w) * h, 0.f); }
+  float& at(int x, int y) { return v[size_t(y) * w + x]; }
+  float at(int x, int y) const { return v[size_t(y) * w + x]; }
+  float nearest(float x, float y) const { return v[size_t(int(y + 0.5f)) * w + int(x + 0.5f)]; }
+  float sample(float x, float y) const {
+    x = clampf(x, 0, w - 1.001f); y = clampf(y, 0, h - 1.001f);
+    int ix = int(x), iy = int(y);
+    float fx = x - ix, fy = y - iy;
+    const float* p = &v[size_t(iy) * w + ix];
+    return (p[0] * (1 - fx) + p[1] * fx) * (1 - fy) + (p[w] * (1 - fx) + p[w + 1] * fx) * fy;
+  }
+};
+
+// Halves an image with a [1 3 3 1] filter, counting only valid pixels.
+void downsample(const Plane& in, const Plane& valid, Plane& out, Plane& outValid) {
+  static const float k[4] = {1, 3, 3, 1};
+  out.reset(std::max(1, in.w / 2), std::max(1, in.h / 2));
+  outValid.reset(out.w, out.h);
+  for (int y = 0; y < out.h; y++)
+    for (int x = 0; x < out.w; x++) {
+      float s = 0, sw = 0, plain = 0;
+      for (int j = 0; j < 4; j++)
+        for (int i = 0; i < 4; i++) {
+          int sx = std::clamp(2 * x + i - 1, 0, in.w - 1), sy = std::clamp(2 * y + j - 1, 0, in.h - 1);
+          float w = k[i] * k[j], m = valid.at(sx, sy);
+          s += w * m * in.at(sx, sy); sw += w * m; plain += w * in.at(sx, sy);
+        }
+      out.at(x, y) = sw > 0 ? s / sw : plain / 64.f;
+      outValid.at(x, y) = sw >= 40.f ? 1.f : 0.f;
+    }
+}
+
+struct Pyramid { std::vector<Plane> img, valid; };
+
+struct Flow {
+  int gw = 0, gh = 0;
+  std::vector<float> dx, dy;
+  bool cut = false;  // no usable motion between these frames (scene change)
+  void sample(float x, float y, float& ox, float& oy) const {
+    float gx = clampf(x / kGrid, 0, gw - 1.001f), gy = clampf(y / kGrid, 0, gh - 1.001f);
+    int ix = int(gx), iy = int(gy);
+    float fx = gx - ix, fy = gy - iy;
+    size_t i = size_t(iy) * gw + ix;
+    float a = (1 - fx) * (1 - fy), b = fx * (1 - fy), c = (1 - fx) * fy, d = fx * fy;
+    ox = dx[i] * a + dx[i + 1] * b + dx[i + gw] * c + dx[i + gw + 1] * d;
+    oy = dy[i] * a + dy[i + 1] * b + dy[i + gw] * c + dy[i + gw + 1] * d;
+  }
+};
+
+struct Frame {
+  std::vector<uint8_t> px;  // interleaved Y U V
+  std::vector<uint8_t> raw; // the I420 input, returned untouched outside the region
+  bool active = true;
+  Flow toNext, toPrev;
+};
+
+// ---- Motion -------------------------------------------------------------------------------
+
+struct NodeResult { float dx = 0, dy = 0; bool ok = false; };
+
+NodeResult trackNode(const Pyramid& a, const Pyramid& b, float x, float y, float ix, float iy) {
+  NodeResult r;
+  int levels = int(a.img.size());
+  float scale0 = 1.f / float(1 << (levels - 1));
+  float dx = ix * scale0, dy = iy * scale0;
+  bool good = false;
+  for (int l = levels - 1; l >= 0; l--) {
+    const Plane &A = a.img[l], &B = b.img[l], &VA = a.valid[l], &VB = b.valid[l];
+    float s = 1.f / float(1 << l);
+    float cx = (x + 0.5f) * s - 0.5f, cy = (y + 0.5f) * s - 0.5f;
+    good = false;
+    constexpr int side = 2 * kHalfWin + 1;
+    float T[side * side], GX[side * side], GY[side * side], W[side * side];
+    int cnt = 0;
+    for (int j = -kHalfWin, n = 0; j <= kHalfWin; j++)
+      for (int i = -kHalfWin; i <= kHalfWin; i++, n++) {
+        float px = cx + i, py = cy + j;
+        W[n] = 0;
+        if (px < 1 || py < 1 || px > A.w - 2 || py > A.h - 2) continue;
+        if (VA.nearest(px, py) < 0.5f) continue;
+        T[n] = A.sample(px, py);
+        GX[n] = 0.5f * (A.sample(px + 1, py) - A.sample(px - 1, py));
+        GY[n] = 0.5f * (A.sample(px, py + 1) - A.sample(px, py - 1));
+        W[n] = 1; cnt++;
+      }
+    if (cnt >= side * side / 4) {
+      float g11 = 0, g12 = 0, g22 = 0;
+      for (int n = 0; n < side * side; n++) if (W[n] != 0) { g11 += GX[n] * GX[n]; g12 += GX[n] * GY[n]; g22 += GY[n] * GY[n]; }
+      float gt = g11 + g22, gd = g11 * g22 - g12 * g12;
+      bool flat = 0.5f * (gt - std::sqrt(std::max(0.f, gt * gt - 4 * gd))) < 0.6f * float(cnt);
+      for (int it = 0; it < (flat ? 0 : 6); it++) {
+        float h11 = 0, h12 = 0, h22 = 0, b1 = 0, b2 = 0, ws = 0, mean = 0;
+        float D[side * side];
+        for (int j = -kHalfWin, n = 0; j <= kHalfWin; j++)
+          for (int i = -kHalfWin; i <= kHalfWin; i++, n++) {
+            D[n] = 1e9f;
+            if (W[n] == 0) continue;
+            float px = cx + i + dx, py = cy + j + dy;
+            if (px < 0 || py < 0 || px > B.w - 1.01f || py > B.h - 1.01f) continue;
+            if (VB.nearest(px, py) < 0.5f) continue;
+            D[n] = T[n] - B.sample(px, py); mean += D[n]; ws += 1;
+          }
+        if (ws < side * side / 4.f) break;
+        mean /= ws;  // ignores a brightness offset between the frames
+        for (int n = 0; n < side * side; n++) {
+          if (D[n] > 1e8f) continue;
+          float d = D[n] - mean, w = 1.f / (1.f + d * d * 0.004f);
+          h11 += w * GX[n] * GX[n]; h12 += w * GX[n] * GY[n]; h22 += w * GY[n] * GY[n];
+          b1 += w * GX[n] * d; b2 += w * GY[n] * d;
+        }
+        float tr = h11 + h22, det = h11 * h22 - h12 * h12;
+        float minEig = 0.5f * (tr - std::sqrt(std::max(0.f, tr * tr - 4 * det)));
+        if (minEig < 2.5f * ws * 0.25f) break;
+        good = true;
+        float ux = (h22 * b1 - h12 * b2) / det, uy = (h11 * b2 - h12 * b1) / det;
+        ux = clampf(ux, -3, 3); uy = clampf(uy, -3, 3);
+        dx += ux; dy += uy;
+        if (ux * ux + uy * uy < (l == 0 ? 2e-4f : 4e-3f)) break;
+      }
+    }
+    if (l > 0) { dx *= 2; dy *= 2; }
+  }
+  r.dx = dx; r.dy = dy;
+  r.ok = good && std::fabs(dx) < 160 && std::fabs(dy) < 160;
+  return r;
+}
+
+bool solve3(double m[3][4]) {
+  for (int c = 0; c < 3; c++) {
+    int p = c;
+    for (int r = c + 1; r < 3; r++) if (std::fabs(m[r][c]) > std::fabs(m[p][c])) p = r;
+    if (std::fabs(m[p][c]) < 1e-9) return false;
+    if (p != c) for (int k = 0; k < 4; k++) std::swap(m[p][k], m[c][k]);
+    for (int r = 0; r < 3; r++) if (r != c) {
+      double f = m[r][c] / m[c][c];
+      for (int k = c; k < 4; k++) m[r][k] -= f * m[c][k];
+    }
+  }
+  for (int r = 0; r < 3; r++) m[r][3] /= m[r][r];
+  return true;
+}
+
+// dx = ax + bx*x + cx*y, dy = ay + by*x + cy*y
+struct Affine {
+  double p[6] = {0, 0, 0, 0, 0, 0};
+  void at(float x, float y, float& dx, float& dy) const {
+    dx = float(p[0] + p[1] * x + p[2] * y); dy = float(p[3] + p[4] * x + p[5] * y);
+  }
+};
+
+Affine fitAffine(const std::vector<NodeResult>& n, int gw, int gh, int w, int h) {
+  Affine a;
+  std::vector<float> xs, ys;
+  for (auto& r : n) if (r.ok) { xs.push_back(r.dx); ys.push_back(r.dy); }
+  if (xs.empty()) return a;
+  std::nth_element(xs.begin(), xs.begin() + xs.size() / 2, xs.end());
+  std::nth_element(ys.begin(), ys.begin() + ys.size() / 2, ys.end());
+  a.p[0] = xs[xs.size() / 2]; a.p[3] = ys[ys.size() / 2];
+  if (xs.size() < 12) return a;
+  double scale = std::max(w, h), sigma = 3.0;
+  for (int it = 0; it < 12; it++) {
+    double M[3][3] = {{0}}, bx[3] = {0}, by[3] = {0};
+    for (int gy = 0; gy < gh; gy++) for (int gx = 0; gx < gw; gx++) {
+      const NodeResult& r = n[size_t(gy) * gw + gx];
+      if (!r.ok) continue;
+      float x = float(gx * kGrid), y = float(gy * kGrid), ex, ey;
+      a.at(x, y, ex, ey);
+      double e = ((r.dx - ex) * (r.dx - ex) + (r.dy - ey) * (r.dy - ey)) / (sigma * sigma);
+      double wgt = 1.0 / ((1 + e) * (1 + e));
+      double v[3] = {1, x / scale, y / scale};
+      for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) M[i][j] += wgt * v[i] * v[j];
+        bx[i] += wgt * v[i] * r.dx; by[i] += wgt * v[i] * r.dy;
+      }
+    }
+    double X[3][4], Y[3][4];
+    for (int i = 0; i < 3; i++) {
+      for (int j = 0; j < 3; j++) X[i][j] = Y[i][j] = M[i][j] + (i == j && i > 0 ? 1e-3 : 0);
+      X[i][3] = bx[i]; Y[i][3] = by[i];
+    }
+    if (!solve3(X) || !solve3(Y)) break;
+    a.p[0] = X[0][3]; a.p[1] = X[1][3] / scale; a.p[2] = X[2][3] / scale;
+    a.p[3] = Y[0][3]; a.p[4] = Y[1][3] / scale; a.p[5] = Y[2][3] / scale;
+    sigma = std::max(0.25, sigma * 0.7);
+  }
+  return a;
+}
+
+// Turns tracked nodes into a full field: affine plus a smoothly completed residual.
+void completeFlow(std::vector<NodeResult>& n, int gw, int gh, int w, int h, Flow& out) {
+  Affine a = fitAffine(n, gw, gh, w, h);
+  out.gw = gw; out.gh = gh;
+  size_t total = size_t(gw) * gh;
+  out.dx.assign(total, 0); out.dy.assign(total, 0);
+  std::vector<float> rx(total, 0), ry(total, 0);
+  for (int gy = 0; gy < gh; gy++) for (int gx = 0; gx < gw; gx++) {
+    size_t i = size_t(gy) * gw + gx;
+    if (!n[i].ok) continue;
+    float ex, ey; a.at(float(gx * kGrid), float(gy * kGrid), ex, ey);
+    rx[i] = n[i].dx - ex; ry[i] = n[i].dy - ey;
+    float m2 = rx[i] * rx[i] + ry[i] * ry[i];
+    if (m2 < 0.15f * 0.15f) { rx[i] = ry[i] = 0; }           // measurement noise
+    else if (m2 > 40.f * 40.f) { n[i].ok = false; rx[i] = ry[i] = 0; }
+  }
+  // A lone node that disagrees with its neighbours is a tracking error.
+  std::vector<uint8_t> keep(total);
+  for (int gy = 0; gy < gh; gy++) for (int gx = 0; gx < gw; gx++) {
+    size_t i = size_t(gy) * gw + gx;
+    keep[i] = n[i].ok;
+    if (!n[i].ok || (rx[i] == 0 && ry[i] == 0)) continue;
+    int agree = 0;
+    for (int j = -1; j <= 1; j++) for (int k = -1; k <= 1; k++) {
+      int X = gx + k, Y = gy + j;
+      if ((!j && !k) || X < 0 || Y < 0 || X >= gw || Y >= gh) continue;
+      size_t q = size_t(Y) * gw + X;
+      if (n[q].ok && std::hypot(rx[q] - rx[i], ry[q] - ry[i]) < 0.6f + 0.2f * std::hypot(rx[i], ry[i])) agree++;
+    }
+    if (agree < 2) keep[i] = 0;
+  }
+  for (size_t i = 0; i < total; i++) if (!keep[i]) rx[i] = ry[i] = 0;
+  for (int it = 0; it < 80; it++)
+    for (int gy = 0; gy < gh; gy++) for (int gx = 0; gx < gw; gx++) {
+      size_t i = size_t(gy) * gw + gx;
+      if (keep[i]) continue;
+      float sx = 0, sy = 0, c = 0;
+      auto add = [&](int X, int Y) {
+        if (X < 0 || Y < 0 || X >= gw || Y >= gh) return;
+        size_t q = size_t(Y) * gw + X; sx += rx[q]; sy += ry[q]; c += 1;
+      };
+      add(gx - 1, gy); add(gx + 1, gy); add(gx, gy - 1); add(gx, gy + 1);
+      rx[i] += 1.6f * (sx / (c + 0.02f) - rx[i]); ry[i] += 1.6f * (sy / (c + 0.02f) - ry[i]);
+    }
+  for (int gy = 0; gy < gh; gy++) for (int gx = 0; gx < gw; gx++) {
+    size_t i = size_t(gy) * gw + gx;
+    float ex, ey; a.at(float(gx * kGrid), float(gy * kGrid), ex, ey);
+    out.dx[i] = ex + rx[i]; out.dy[i] = ey + ry[i];
+  }
+}
+
+// ---- Still-image synthesis (multi-scale PatchMatch) -----------------------------------------
+
+struct Image3 {
+  int w = 0, h = 0;
+  std::vector<float> v;
+  void reset(int w_, int h_) { w = w_; h = h_; v.assign(size_t(w) * h * 3, 0.f); }
+  float* at(int x, int y) { return &v[(size_t(y) * w + x) * 3]; }
+  const float* at(int x, int y) const { return &v[(size_t(y) * w + x) * 3]; }
+};
+
+struct Rng {
+  uint32_t s;
+  explicit Rng(uint32_t seed) : s(seed * 2654435761u + 1) {}
+  uint32_t next() { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
+  int range(int n) { return n <= 1 ? 0 : int(next() % uint32_t(n)); }
+};
+
+void smoothFill(Image3& img, const std::vector<uint8_t>& hole) {
+  int w = img.w, h = img.h;
+  double mean[3] = {0, 0, 0}; size_t n = 0;
+  for (size_t i = 0; i < hole.size(); i++) if (!hole[i]) { for (int c = 0; c < 3; c++) mean[c] += img.v[i * 3 + c]; n++; }
+  for (size_t i = 0; i < hole.size(); i++) if (hole[i]) for (int c = 0; c < 3; c++) img.v[i * 3 + c] = n ? float(mean[c] / n) : 128.f;
+  for (int it = 0; it < 200; it++)
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+      if (!hole[size_t(y) * w + x]) continue;
+      float* p = img.at(x, y);
+      const float *l = img.at(std::max(0, x - 1), y), *r = img.at(std::min(w - 1, x + 1), y);
+      const float *u = img.at(x, std::max(0, y - 1)), *d = img.at(x, std::min(h - 1, y + 1));
+      for (int c = 0; c < 3; c++) p[c] += 1.8f * (0.25f * (l[c] + r[c] + u[c] + d[c]) - p[c]);
+    }
+  for (auto& f : img.v) f = clampf(f, 0, 255);
+}
+
+// `hole` pixels are synthesised; `banned` pixels are never copied from.
+void synthesise(Image3& full, const std::vector<uint8_t>& hole, const std::vector<uint8_t>& banned) {
+  struct Level { Image3 img; std::vector<uint8_t> hole, banned; };
+  std::vector<Level> pyr(1);
+  pyr[0].img = full; pyr[0].hole = hole; pyr[0].banned = banned;
+  while (int(pyr.size()) < 7) {
+    const Level& s = pyr.back();
+    if (std::min(s.img.w, s.img.h) < 40) break;
+    Level d;
+    d.img.reset(s.img.w / 2, s.img.h / 2);
+    d.hole.assign(size_t(d.img.w) * d.img.h, 0); d.banned = d.hole;
+    for (int y = 0; y < d.img.h; y++) for (int x = 0; x < d.img.w; x++) {
+      float acc[3] = {0, 0, 0}; int n = 0, nh = 0, nb = 0;
+      for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
+        size_t q = size_t(2 * y + j) * s.img.w + 2 * x + i;
+        nh += s.hole[q]; nb += s.banned[q];
+        if (!s.hole[q]) { for (int c = 0; c < 3; c++) acc[c] += s.img.v[q * 3 + c]; n++; }
+      }
+      size_t o = size_t(y) * d.img.w + x;
+      for (int c = 0; c < 3; c++) d.img.v[o * 3 + c] = n ? acc[c] / n : 0;
+      d.hole[o] = nh > 0; d.banned[o] = nb > 0 || nh > 0;
+    }
+    pyr.push_back(std::move(d));
+  }
+
+  std::vector<int> prevNN; int prevW = 0, prevH = 0;
+  for (int L = int(pyr.size()) - 1; L >= 0; L--) {
+    Level& lv = pyr[L];
+    Image3& img = lv.img;
+    int w = img.w, h = img.h;
+    size_t total = size_t(w) * h;
+    if (L == int(pyr.size()) - 1) smoothFill(img, lv.hole);
+
+    std::vector<uint8_t> srcOk(total, 0), need(total, 0);
+    std::vector<int> sources;
+    {
+      std::vector<int> bad((size_t(w) + 1) * (h + 1), 0), hol = bad;
+      for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        size_t o = size_t(y + 1) * (w + 1) + x + 1;
+        bad[o] = bad[o - 1] + bad[o - w - 1] - bad[o - w - 2] + (lv.banned[size_t(y) * w + x] ? 1 : 0);
+        hol[o] = hol[o - 1] + hol[o - w - 1] - hol[o - w - 2] + (lv.hole[size_t(y) * w + x] ? 1 : 0);
+      }
+      auto box = [&](const std::vector<int>& s, int x0, int y0, int x1, int y1) {
+        x0 = std::max(0, x0); y0 = std::max(0, y0); x1 = std::min(w, x1); y1 = std::min(h, y1);
+        return s[size_t(y1) * (w + 1) + x1] - s[size_t(y0) * (w + 1) + x1] - s[size_t(y1) * (w + 1) + x0] + s[size_t(y0) * (w + 1) + x0];
+      };
+      for (int y = kPatch; y < h - kPatch; y++) for (int x = kPatch; x < w - kPatch; x++)
+        if (box(bad, x - kPatch, y - kPatch, x + kPatch + 1, y + kPatch + 1) == 0) { srcOk[size_t(y) * w + x] = 1; sources.push_back(y * w + x); }
+      for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+        need[size_t(y) * w + x] = box(hol, x - kPatch, y - kPatch, x + kPatch + 1, y + kPatch + 1) > 0;
+    }
+    if (sources.size() < 16) {  // nothing to copy from at this scale
+      if (L > 0) {
+        Image3& up = pyr[L - 1].img;
+        for (int y = 0; y < up.h; y++) for (int x = 0; x < up.w; x++) if (pyr[L - 1].hole[size_t(y) * up.w + x])
+          std::memcpy(up.at(x, y), img.at(std::min(w - 1, x / 2), std::min(h - 1, y / 2)), 3 * sizeof(float));
+        prevNN.clear();
+        smoothFill(up, pyr[L - 1].hole);
+      } else smoothFill(img, lv.hole);
+      continue;
+    }
+
+    std::vector<int> nn(total, -1);
+    std::vector<float> cost(total, 1e30f);
+    auto dist = [&](int x, int y, int src, float best) {
+      int sx = src % w, sy = src / w;
+      float s = 0; int cnt = 0;
+      for (int j = -kPatch; j <= kPatch; j++) {
+        int ty = y + j;
+        if (ty < 0 || ty >= h) continue;
+        for (int i = -kPatch; i <= kPatch; i++) {
+          int tx = x + i;
+          if (tx < 0 || tx >= w) continue;
+          const float *a = img.at(tx, ty), *b = img.at(sx + i, sy + j);
+          float d0 = a[0] - b[0], d1 = a[1] - b[1], d2 = a[2] - b[2];
+          float k = lv.hole[size_t(ty) * w + tx] ? 1.f : 2.5f;
+          s += k * (d0 * d0 + d1 * d1 + d2 * d2); cnt++;
+        }
+        if (s > best * 49.f) return 1e30f;
+      }
+      return s / cnt;
+    };
+    Rng seedRng(uint32_t(L + 7));
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+      size_t i = size_t(y) * w + x;
+      if (!need[i]) continue;
+      int c = -1;
+      if (!prevNN.empty()) {
+        int px = std::min(prevW - 1, x / 2), py = std::min(prevH - 1, y / 2), q = prevNN[size_t(py) * prevW + px];
+        if (q >= 0) {
+          int sx = std::min(w - 1, (q % prevW) * 2 + (x & 1)), sy = std::min(h - 1, (q / prevW) * 2 + (y & 1));
+          if (srcOk[size_t(sy) * w + sx]) c = sy * w + sx;
+        }
+      }
+      if (c < 0) c = sources[size_t(seedRng.range(int(sources.size())))];
+      nn[i] = c;
+    }
+    // Start this scale from the coarser scale's matches.
+    if (!prevNN.empty())
+      for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        size_t i = size_t(y) * w + x;
+        if (lv.hole[i]) std::memcpy(img.at(x, y), &pyr[L].img.v[size_t(nn[i]) * 3], 3 * sizeof(float));
+      }
+
+    int rounds = L == 0 ? 3 : 6;
+    for (int round = 0; round < rounds; round++) {
+      parallelFor(0, h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; y++) for (int x = 0; x < w; x++) {
+          size_t i = size_t(y) * w + x;
+          if (need[i]) cost[i] = dist(x, y, nn[i], 1e30f);
+        }
+      });
+      for (int pass = 0; pass < 2; pass++) {
+        bool rev = pass & 1;
+        parallelFor(0, h, [&](int y0, int y1) {
+          Rng rng(uint32_t(y0 * 131 + round * 17 + pass + L * 977));
+          for (int yy = y0; yy < y1; yy++) for (int xx = 0; xx < w; xx++) {
+            int y = rev ? y1 - 1 - (yy - y0) : yy, x = rev ? w - 1 - xx : xx;
+            size_t i = size_t(y) * w + x;
+            if (!need[i]) continue;
+            int step = rev ? 1 : -1;
+            auto consider = [&](int cx, int cy) {
+              if (cx < 0 || cy < 0 || cx >= w || cy >= h) return;
+              int c = cy * w + cx;
+              if (!srcOk[size_t(c)] || c == nn[i]) return;
+              float d = dist(x, y, c, cost[i]);
+              if (d < cost[i]) { cost[i] = d; nn[i] = c; }
+            };
+            int nx = x + step, ny = y + step;
+            if (nx >= 0 && nx < w && need[size_t(y) * w + nx]) { int q = nn[size_t(y) * w + nx]; consider(q % w - step, q / w); }
+            if (ny >= y0 && ny < y1 && need[size_t(ny) * w + x]) { int q = nn[size_t(ny) * w + x]; consider(q % w, q / w - step); }
+            for (int r = std::max(w, h); r >= 1; r /= 2) {
+              int q = nn[i];
+              consider(q % w + rng.range(2 * r + 1) - r, q / w + rng.range(2 * r + 1) - r);
+            }
+          }
+        });
+      }
+      // Vote: every patch covering a pixel proposes a colour for it.
+      std::vector<float> cs;
+      for (size_t i = 0; i < total; i++) if (need[i] && cost[i] < 1e29f) cs.push_back(cost[i]);
+      if (cs.empty()) break;
+      std::nth_element(cs.begin(), cs.begin() + cs.size() * 3 / 4, cs.end());
+      float sigma2 = std::max(4.f, cs[cs.size() * 3 / 4]) * (round == rounds - 1 ? 0.12f : 0.6f);
+      Image3 next = img;
+      parallelFor(0, h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; y++) for (int x = 0; x < w; x++) {
+          if (!lv.hole[size_t(y) * w + x]) continue;
+          float acc[3] = {0, 0, 0}, sw = 0;
+          float base = 1e30f;
+          for (int j = -kPatch; j <= kPatch; j++) for (int i = -kPatch; i <= kPatch; i++) {
+            int px = x + i, py = y + j;
+            if (px >= 0 && py >= 0 && px < w && py < h) base = std::min(base, cost[size_t(py) * w + px]);
+          }
+          for (int j = -kPatch; j <= kPatch; j++) for (int i = -kPatch; i <= kPatch; i++) {
+            int px = x + i, py = y + j;
+            if (px < 0 || py < 0 || px >= w || py >= h) continue;
+            size_t p = size_t(py) * w + px;
+            if (nn[p] < 0) continue;
+            const float* s = img.at(nn[p] % w - i, nn[p] / w - j);
+            float k = std::exp(-(cost[p] - base) / (2 * sigma2)) / (1.f + 0.15f * (i * i + j * j));
+            for (int c = 0; c < 3; c++) acc[c] += k * s[c];
+            sw += k;
+          }
+          if (sw > 0) for (int c = 0; c < 3; c++) next.at(x, y)[c] = acc[c] / sw;
+        }
+      });
+      img = std::move(next);
+    }
+    prevNN = nn; prevW = w; prevH = h;
+  }
+  full = pyr[0].img;
+}
+
+inline void sampleU8(const uint8_t* px, int w, int h, float x, float y, float out[3]) {
+  x = clampf(x, 0, w - 1.001f); y = clampf(y, 0, h - 1.001f);
+  int ix = int(x), iy = int(y);
+  float fx = x - ix, fy = y - iy;
+  const uint8_t* p = px + (size_t(iy) * w + ix) * 3;
+  const uint8_t* q = p + size_t(w) * 3;
+  float a = (1 - fx) * (1 - fy), b = fx * (1 - fy), c = (1 - fx) * fy, d = fx * fy;
+  for (int k = 0; k < 3; k++) out[k] = p[k] * a + p[k + 3] * b + q[k] * c + q[k + 3] * d;
+}
+
+inline uint8_t toU8(float v) { return uint8_t(clampf(v + 0.5f, 0, 255)); }
+
+}  // namespace
+
+// ---- Engine -------------------------------------------------------------------------------
+
+struct Engine::Impl {
+  int w, h, window;
+  std::vector<uint8_t> mask;     // as given
+  std::vector<uint8_t> source;   // 1 where a pixel may be copied when the region is active
+  std::vector<uint8_t> sourceIdle;
+  std::vector<int> fill;         // indices of the pixels to replace
+  std::vector<int> slot;         // pixel index -> position in `fill`, or -1
+  std::deque<std::unique_ptr<Frame>> frames;
+  int first = 0;                 // absolute index of frames.front()
+  int nextOut = 0, pushed = 0;
+  bool finished = false;
+  Pyramid lastPyr;
+
+  // Synthesised content, carried along with the motion.
+  bool haveAnchor = false;
+  std::vector<uint8_t> anchorPx;
+  std::vector<float> mapX, mapY;  // where each pixel sits in the anchor image, NaN if unknown
+  int anchorAge = 0, fade = 0;
+  float anchorMismatch = 0;
+  std::vector<uint8_t> lastOut;
+  Stats st; double revealedSum = 0; int activeFrames = 0;
+
+  Impl(int w_, int h_, const uint8_t* m, int win) : w(w_), h(h_), window(std::max(1, win)), mask(m, m + size_t(w_) * h_) {
+    size_t total = size_t(w) * h;
+    source.assign(total, 0); sourceIdle.assign(total, 0); slot.assign(total, -1);
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+      size_t i = size_t(y) * w + x;
+      if (mask[i] == kFill) { slot[i] = int(fill.size()); fill.push_back(int(i)); }
+      // Bilinear sampling and codec ringing both reach past the edge of the region.
+      bool ok = true, okIdle = true;
+      for (int j = -2; j <= 2 && (ok || okIdle); j++) for (int k = -2; k <= 2; k++) {
+        int X = std::clamp(x + k, 0, w - 1), Y = std::clamp(y + j, 0, h - 1);
+        uint8_t v = mask[size_t(Y) * w + X];
+        if (v != kKeep) ok = false;
+        if (v == kAvoid) okIdle = false;
+      }
+      source[i] = ok; sourceIdle[i] = okIdle;
+    }
+  }
+
+  Frame& frame(int abs) { return *frames[size_t(abs - first)]; }
+
+  Pyramid buildPyramid(const Frame& f) {
+    Pyramid p;
+    p.img.resize(1); p.valid.resize(1);
+    p.img[0].reset(w, h); p.valid[0].reset(w, h);
+    const auto& ok = f.active ? source : sourceIdle;
+    for (size_t i = 0; i < size_t(w) * h; i++) { p.img[0].v[i] = f.px[i * 3]; p.valid[0].v[i] = ok[i]; }
+    while (int(p.img.size()) < kLevels && std::min(p.img.back().w, p.img.back().h) >= 40) {
+      Plane a, b; downsample(p.img.back(), p.valid.back(), a, b);
+      p.img.push_back(std::move(a)); p.valid.push_back(std::move(b));
+    }
+    return p;
+  }
+
+  void push(const uint8_t* i420, bool active) {
+    auto f = std::make_unique<Frame>();
+    f->active = active;
+    f->raw.assign(i420, i420 + size_t(w) * h * 3 / 2);
+    f->px.resize(size_t(w) * h * 3);
+    int cw = w / 2, ch = h / 2;
+    const uint8_t *Y = i420, *U = Y + size_t(w) * h, *V = U + size_t(cw) * ch;
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+      uint8_t* o = &f->px[(size_t(y) * w + x) * 3];
+      size_t c = size_t(y / 2) * cw + x / 2;
+      o[0] = Y[size_t(y) * w + x]; o[1] = U[c]; o[2] = V[c];
+    }
+    Pyramid pyr = buildPyramid(*f);
+    if (!frames.empty()) {
+      Frame& prev = *frames.back();
+      estimate(lastPyr, pyr, prev.toNext, f->toPrev);
+      if (isCut(prev, *f, prev.toNext)) prev.toNext.cut = f->toPrev.cut = true;
+    }
+    lastPyr = std::move(pyr);
+    frames.push_back(std::move(f));
+    pushed++;
+  }
+
+  void estimate(const Pyramid& a, const Pyramid& b, Flow& fwd, Flow& bwd) {
+    int gw = (w + kGrid - 1) / kGrid + 1, gh = (h + kGrid - 1) / kGrid + 1;
+    std::vector<NodeResult> f(size_t(gw) * gh), r(size_t(gw) * gh);
+    parallelFor(0, gh, [&](int y0, int y1) {
+      for (int gy = y0; gy < y1; gy++) for (int gx = 0; gx < gw; gx++) {
+        float x = std::min(float(gx * kGrid), float(w - 1)), y = std::min(float(gy * kGrid), float(h - 1));
+        NodeResult p = trackNode(a, b, x, y, 0, 0);
+        if (p.ok) {  // following the motion back must return to the start
+          NodeResult q = trackNode(b, a, x + p.dx, y + p.dy, -p.dx, -p.dy);
+          float e = std::hypot(p.dx + q.dx, p.dy + q.dy);
+          p.ok = q.ok && e < 0.5f + 0.03f * std::hypot(p.dx, p.dy);
+        }
+        f[size_t(gy) * gw + gx] = p;
+        NodeResult s = trackNode(b, a, x, y, 0, 0);
+        if (s.ok) {
+          NodeResult q = trackNode(a, b, x + s.dx, y + s.dy, -s.dx, -s.dy);
+          s.ok = q.ok && std::hypot(s.dx + q.dx, s.dy + q.dy) < 0.5f + 0.03f * std::hypot(s.dx, s.dy);
+        }
+        r[size_t(gy) * gw + gx] = s;
+      }
+    });
+    completeFlow(f, gw, gh, w, h, fwd);
+    completeFlow(r, gw, gh, w, h, bwd);
+  }
+
+  bool isCut(const Frame& a, const Frame& b, const Flow& f) {
+    double diff = 0, spread = 0, ma = 0, mb = 0; int n = 0;
+    std::vector<std::pair<float, float>> v;
+    for (int y = 2; y < h; y += 5) for (int x = 2; x < w; x += 5) {
+      if (!source[size_t(y) * w + x]) continue;
+      float dx, dy; f.sample(float(x), float(y), dx, dy);
+      float X = x + dx, Yy = y + dy;
+      if (X < 0 || Yy < 0 || X > w - 1 || Yy > h - 1 || !source[size_t(int(Yy)) * w + int(X)]) continue;
+      float s[3]; sampleU8(b.px.data(), w, h, X, Yy, s);
+      float p = a.px[(size_t(y) * w + x) * 3];
+      v.push_back({p, s[0]}); ma += p; mb += s[0]; n++;
+    }
+    if (n < 30) return false;
+    ma /= n; mb /= n;
+    for (auto& p : v) { diff += std::fabs((p.first - ma) - (p.second - mb)); spread += std::fabs(p.first - ma); }
+    diff /= n; spread /= n;
+    return diff > 14 && diff > 0.6 * spread;
+  }
+
+  struct Src { const uint8_t* img = nullptr; float x = 0, y = 0; int id = 0; };
+
+  bool trace(int t, int px, int py, int dir, Src& out, int& steps) {
+    float x = float(px), y = float(py);
+    int last = first + int(frames.size()) - 1;
+    for (int k = t, n = 1; n <= window; n++) {
+      if (dir > 0 ? k >= last : k <= first) return false;
+      const Flow& f = dir > 0 ? frame(k).toNext : frame(k).toPrev;
+      if (f.cut) return false;
+      float dx, dy; f.sample(x, y, dx, dy);
+      x += dx; y += dy; k += dir;
+      if (x < 1 || y < 1 || x > w - 2 || y > h - 2) return false;
+      const auto& ok = frame(k).active ? source : sourceIdle;
+      size_t i = size_t(int(y)) * w + int(x);
+      if (ok[i] && ok[i + 1] && ok[i + w] && ok[i + w + 1]) {
+        out.img = frame(k).px.data(); out.x = x; out.y = y; out.id = k; steps = n;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void advanceMap(const Flow& back) {
+    if (!haveAnchor) return;
+    if (back.cut) { haveAnchor = false; lastOut.clear(); return; }
+    std::vector<float> nx(mapX.size()), ny(mapY.size());
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+      size_t i = size_t(y) * w + x;
+      float dx, dy; back.sample(float(x), float(y), dx, dy);
+      float X = x + dx, Y = y + dy;
+      nx[i] = ny[i] = NAN;
+      if (X < 0 || Y < 0 || X > w - 1 || Y > h - 1) continue;
+      X = std::min(X, w - 1.001f); Y = std::min(Y, h - 1.001f);
+      int ix = int(X), iy = int(Y); float fx = X - ix, fy = Y - iy;
+      size_t q = size_t(iy) * w + ix;
+      float a = (1 - fx) * (1 - fy), b = fx * (1 - fy), c = (1 - fx) * fy, d = fx * fy;
+      nx[i] = mapX[q] * a + mapX[q + 1] * b + mapX[q + w] * c + mapX[q + w + 1] * d;
+      ny[i] = mapY[q] * a + mapY[q + 1] * b + mapY[q + w] * c + mapY[q + w + 1] * d;
+    }
+    mapX.swap(nx); mapY.swap(ny);
+    anchorAge++;
+  }
+
+  void setAnchor(const std::vector<uint8_t>& px) {
+    anchorPx = px; haveAnchor = true; anchorAge = 0;
+    mapX.resize(size_t(w) * h); mapY.resize(size_t(w) * h);
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { mapX[size_t(y) * w + x] = float(x); mapY[size_t(y) * w + x] = float(y); }
+    st.anchors++;
+  }
+
+  // How badly the synthesised fill disagrees with the pixels around the region.
+  float mismatch(const Frame& f, const std::vector<Src>& src) {
+    std::vector<float> d;
+    for (size_t n = 0; n < fill.size(); n++) {
+      if (src[n].id != -1) continue;
+      int i = fill[n], x = i % w, y = i / w;
+      const int ox[4] = {-1, 1, 0, 0}, oy[4] = {0, 0, -1, 1};
+      for (int k = 0; k < 4; k++) {
+        int X = x + ox[k], Y = y + oy[k];
+        if (X < 0 || Y < 0 || X >= w || Y >= h || mask[size_t(Y) * w + X] != kKeep) continue;
+        float s[3]; sampleU8(src[n].img, w, h, src[n].x + ox[k], src[n].y + oy[k], s);
+        d.push_back(f.px[(size_t(Y) * w + X) * 3] - s[0]);
+      }
+    }
+    if (d.size() < 16) return 0;
+    double m = 0, e = 0;
+    for (float v : d) m += v;
+    m /= d.size();
+    for (float v : d) e += std::fabs(v - m);
+    return float(e / d.size());
+  }
+
+  // Joins the sources so that only their detail is kept and every seam cancels out.
+  void blend(const Frame& f, const std::vector<Src>& src, std::vector<float>& out) {
+    size_t n = fill.size();
+    const int ox[4] = {-1, 1, 0, 0}, oy[4] = {0, 0, -1, 1};
+    std::vector<float> rhs(n * 3, 0); std::vector<int> nb(n * 4, -1); std::vector<float> cnt(n, 0);
+    std::vector<uint8_t> loose(n, 0);
+    auto differs = [](const float* u, const float* v) {
+      return std::fabs(u[0] - v[0]) + 0.7f * (std::fabs(u[1] - v[1]) + std::fabs(u[2] - v[2])) > 48.f;
+    };
+    parallelFor(0, int(n), [&](int a, int b) {
+      for (int p = a; p < b; p++) {
+        int i = fill[size_t(p)], x = i % w, y = i / w;
+        const Src& s = src[size_t(p)];
+        float c0[3]; sampleU8(s.img, w, h, s.x, s.y, c0);
+        for (int k = 0; k < 4; k++) {
+          int X = x + ox[k], Y = y + oy[k];
+          if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+          size_t q = size_t(Y) * w + X;
+          if (mask[q] == kAvoid) continue;
+          float cn[3], g[3];
+          sampleU8(s.img, w, h, s.x + ox[k], s.y + oy[k], cn);
+          for (int c = 0; c < 3; c++) g[c] = c0[c] - cn[c];
+          if (slot[q] >= 0) {
+            const Src& o = src[size_t(slot[q])];
+            float d0[3], d1[3];
+            sampleU8(o.img, w, h, o.x, o.y, d0); sampleU8(o.img, w, h, o.x - ox[k], o.y - oy[k], d1);
+            // Where two sources show different things there is a real edge: keep it.
+            bool edge = differs(cn, d0) && differs(d1, c0);
+            for (int c = 0; c < 3; c++) g[c] = edge ? c0[c] - d0[c] : 0.5f * (g[c] + d1[c] - d0[c]);
+            nb[size_t(p) * 4 + k] = slot[q];
+          } else {
+            float seen[3] = {float(f.px[q * 3]), float(f.px[q * 3 + 1]), float(f.px[q * 3 + 2])};
+            if (differs(cn, seen)) { loose[size_t(p)] = 1; continue; }  // an object ends here
+            for (int c = 0; c < 3; c++) g[c] += seen[c];
+          }
+          for (int c = 0; c < 3; c++) rhs[size_t(p) * 3 + c] += g[c];
+          cnt[size_t(p)] += 1;
+        }
+        // A weak pull towards the source stops loosely bound areas from drifting.
+        float pull = loose[size_t(p)] ? 0.5f : 1e-5f;
+        for (int c = 0; c < 3; c++) rhs[size_t(p) * 3 + c] += pull * c0[c];
+        cnt[size_t(p)] += pull;
+      }
+    });
+    int span = 1;  // iterations needed grow with the size of the region
+    { int run = 0; for (int y = 0; y < h; y++) { run = 0; for (int x = 0; x < w; x++) { run = slot[size_t(y) * w + x] >= 0 ? run + 1 : 0; span = std::max(span, run); } } }
+    int colRun = 1;
+    for (int x = 0; x < w; x++) { int run = 0; for (int y = 0; y < h; y++) { run = slot[size_t(y) * w + x] >= 0 ? run + 1 : 0; colRun = std::max(colRun, run); } }
+    span = std::min(span, colRun);
+    float omega = 2.f / (1.f + std::sin(3.14159265f / float(std::max(4, span + 1))));
+    int iters = std::clamp(span * 2, 24, 240);
+    for (int it = 0; it < iters; it++)
+      for (size_t p = 0; p < n; p++) {
+        if (cnt[p] == 0) continue;
+        const int* q = &nb[p * 4];
+        for (int c = 0; c < 3; c++) {
+          float s = rhs[p * 3 + c];
+          for (int k = 0; k < 4; k++) if (q[k] >= 0) s += out[size_t(q[k]) * 3 + c];
+          out[p * 3 + c] += omega * (s / cnt[p] - out[p * 3 + c]);
+        }
+      }
+  }
+
+  void render(int t, uint8_t* dst) {
+    Frame& f = frame(t);
+    std::memcpy(dst, f.raw.data(), f.raw.size());
+    if (t > 0 && t > first) advanceMap(f.toPrev);
+    if (!f.active || fill.empty()) { lastOut.clear(); return; }
+
+    size_t n = fill.size();
+    std::vector<Src> src(n), alt(n);
+    std::vector<uint8_t> state(n, 0);  // 1 = recovered, 2 = carried synthesis
+    std::vector<float> mix(n, 0);
+    parallelFor(0, int(n), [&](int a, int b) {
+      for (int p = a; p < b; p++) {
+        int x = fill[size_t(p)] % w, y = fill[size_t(p)] / w;
+        Src s1, s2; int n1 = 0, n2 = 0;
+        bool h1 = trace(t, x, y, 1, s1, n1), h2 = trace(t, x, y, -1, s2, n2);
+        if (h1 && (!h2 || n1 <= n2)) { src[size_t(p)] = s1; state[size_t(p)] = 1; if (h2) { alt[size_t(p)] = s2; } }
+        else if (h2) { src[size_t(p)] = s2; state[size_t(p)] = 1; if (h1) alt[size_t(p)] = s1; }
+        if (h1 && h2) {
+          float a1 = 1.f / float(n1 * n1), a2 = 1.f / float(n2 * n2);
+          mix[size_t(p)] = std::min(a1, a2) / (a1 + a2);
+        }
+      }
+    });
+    size_t recovered = 0;
+    for (uint8_t s : state) recovered += s == 1;
+    revealedSum += double(recovered) / double(n); activeFrames++;
+
+    // Reuse earlier synthesis where it still applies, and make more where it does not.
+    auto useAnchor = [&] {
+      size_t missing = 0;
+      for (size_t p = 0; p < n; p++) {
+        if (state[p] == 1) continue;
+        state[p] = 0;
+        if (haveAnchor) {
+          float x = mapX[size_t(fill[p])], y = mapY[size_t(fill[p])];
+          if (x == x && y == y) { src[p] = {anchorPx.data(), x, y, -1}; state[p] = 2; continue; }
+        }
+        missing++;
+      }
+      return missing;
+    };
+    size_t missing = useAnchor();
+    bool refresh = false;
+    if (missing == 0 && haveAnchor && recovered < n && anchorAge >= 12) {
+      float m = mismatch(f, src);
+      if (m > 10.f && m > 2.2f * anchorMismatch + 3.f) refresh = true;
+    }
+    if (missing > 0 || refresh) {
+      std::vector<uint8_t> hole(size_t(w) * h, 0), banned(size_t(w) * h, 0);
+      Image3 img; img.reset(w, h);
+      for (size_t i = 0; i < size_t(w) * h; i++) {
+        for (int c = 0; c < 3; c++) img.v[i * 3 + c] = f.px[i * 3 + c];
+        banned[i] = mask[i] == kAvoid;
+      }
+      for (size_t p = 0; p < n; p++) {
+        size_t i = size_t(fill[p]);
+        if (state[p] == 0 || (refresh && state[p] == 2)) { hole[i] = banned[i] = 1; continue; }
+        sampleU8(src[p].img, w, h, src[p].x, src[p].y, &img.v[i * 3]);
+        if (state[p] == 2) banned[i] = 1;  // do not copy copies
+      }
+      synthesise(img, hole, banned);
+      std::vector<uint8_t> px(size_t(w) * h * 3);
+      for (size_t i = 0; i < px.size(); i++) px[i] = toU8(img.v[i]);
+      setAnchor(px);
+      useAnchor();
+      anchorMismatch = mismatch(f, src);
+      if (refresh) fade = 8;
+    }
+
+    std::vector<float> out(n * 3);
+    for (size_t p = 0; p < n; p++) sampleU8(src[p].img, w, h, src[p].x, src[p].y, &out[p * 3]);
+    blend(f, src, out);
+    if (recovered) {  // average both directions where they agree, which also lowers noise
+      std::vector<float> out2(n * 3);
+      std::vector<Src> s2 = src;
+      size_t both = 0;
+      for (size_t p = 0; p < n; p++) if (alt[p].img) { s2[p] = alt[p]; both++; }
+      if (both > n / 50) {
+        for (size_t p = 0; p < n; p++) sampleU8(s2[p].img, w, h, s2[p].x, s2[p].y, &out2[p * 3]);
+        blend(f, s2, out2);
+        for (size_t p = 0; p < n; p++) if (alt[p].img) {
+          float e = std::fabs(out[p * 3] - out2[p * 3]);
+          float k = mix[p] * clampf(1.f - (e - 6.f) / 12.f, 0, 1);
+          for (int c = 0; c < 3; c++) out[p * 3 + c] += k * (out2[p * 3 + c] - out[p * 3 + c]);
+        }
+      }
+    }
+    if (fade > 0 && !lastOut.empty() && !f.toPrev.cut) {  // ease a refreshed fill in
+      float k = float(fade) / 9.f;
+      for (size_t p = 0; p < n; p++) if (state[p] == 2) {
+        int x = fill[p] % w, y = fill[p] / w; float dx, dy, s[3];
+        f.toPrev.sample(float(x), float(y), dx, dy);
+        sampleU8(lastOut.data(), w, h, x + dx, y + dy, s);
+        for (int c = 0; c < 3; c++) out[p * 3 + c] += k * (s[c] - out[p * 3 + c]);
+      }
+      fade--;
+    }
+
+    std::vector<uint8_t> done = f.px;
+    for (size_t p = 0; p < n; p++) for (int c = 0; c < 3; c++) done[size_t(fill[p]) * 3 + c] = toU8(out[p * 3 + c]);
+    int cw = w / 2, ch = h / 2;
+    uint8_t *U = dst + size_t(w) * h, *V = U + size_t(cw) * ch;
+    for (int i : fill) dst[i] = done[size_t(i) * 3];
+    for (int y = 0; y < ch; y++) for (int x = 0; x < cw; x++) {
+      int cnt = 0, su = 0, sv = 0;
+      for (int j = 0; j < 2; j++) for (int k = 0; k < 2; k++) {
+        size_t q = size_t(2 * y + j) * w + 2 * x + k;
+        if (slot[q] >= 0) { cnt++; su += done[q * 3 + 1]; sv += done[q * 3 + 2]; }
+      }
+      if (cnt) { U[size_t(y) * cw + x] = uint8_t((su + cnt / 2) / cnt); V[size_t(y) * cw + x] = uint8_t((sv + cnt / 2) / cnt); }
+    }
+    lastOut.swap(done);
+  }
+
+  bool pop(uint8_t* dst) {
+    if (nextOut >= pushed) return false;
+    if (!finished && pushed - nextOut <= window) return false;
+    render(nextOut, dst);
+    nextOut++;
+    while (first < nextOut - window && int(frames.size()) > 1) { frames.pop_front(); first++; }
+    return true;
+  }
+};
+
+Engine::Engine(int width, int height, const uint8_t* mask, int window) : impl_(new Impl(width, height, mask, window)) {}
+Engine::~Engine() = default;
+void Engine::push(const uint8_t* i420, bool active) { impl_->push(i420, active); }
+void Engine::finish() { impl_->finished = true; }
+bool Engine::pop(uint8_t* i420) { return impl_->pop(i420); }
+Stats Engine::stats() const {
+  Stats s = impl_->st;
+  s.revealed = impl_->activeFrames ? float(impl_->revealedSum / impl_->activeFrames) : 0.f;
+  return s;
+}
+
+void fillImage(uint8_t* rgba, int width, int height, int stride, const uint8_t* mask) {
+  Image3 img; img.reset(width, height);
+  std::vector<uint8_t> hole(size_t(width) * height, 0), banned(size_t(width) * height, 0);
+  bool any = false;
+  for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
+    size_t i = size_t(y) * width + x;
+    const uint8_t* p = rgba + size_t(y) * stride + size_t(x) * 4;
+    for (int c = 0; c < 3; c++) img.v[i * 3 + c] = p[c];
+    hole[i] = mask[i] == kFill; banned[i] = mask[i] != kKeep; any |= hole[i] != 0;
+  }
+  if (!any) return;
+  synthesise(img, hole, banned);
+  for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
+    size_t i = size_t(y) * width + x;
+    if (!hole[i]) continue;
+    uint8_t* p = rgba + size_t(y) * stride + size_t(x) * 4;
+    for (int c = 0; c < 3; c++) p[c] = toU8(img.v[i * 3 + c]);
+  }
+}
+
+}  // namespace regionfill

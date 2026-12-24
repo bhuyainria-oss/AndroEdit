@@ -1,0 +1,183 @@
+package com.androedit.media
+
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.media3.common.MimeTypes
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
+import com.androedit.model.Project
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+enum class Quality(val label: String, val factor: Float) { SMALL("Smaller file", 0.55f), BALANCED("Balanced", 1f), BEST("Best quality", 1.8f) }
+
+data class ExportOptions(val shortSide: Int = 1080, val quality: Quality = Quality.BALANCED, val hevc: Boolean = false)
+
+object Exporter {
+    fun bitrate(w: Int, h: Int, fps: Float, o: ExportOptions): Int {
+        val bits = w.toDouble() * h * fps.coerceIn(24f, 60f) * 0.11 * o.quality.factor * if (o.hevc) 0.65 else 1.0
+        return bits.toInt().coerceIn(400_000, 80_000_000)
+    }
+
+    suspend fun project(context: Context, project: Project, options: ExportOptions, onProgress: (Float) -> Unit): File {
+        require(project.clips.isNotEmpty()) { "Add a clip first." }
+        val (w, h) = project.canvasSize(options.shortSide)
+        val out = tempFile(context, "mp4")
+        val composition = withContext(Dispatchers.Default) { Compositor.build(context, project, w, h, forPreview = false) }
+        run(context, composition, out, bitrate(w, h, 30f, options), options.hevc, onProgress)
+        return out
+    }
+
+    /** Runs a Media3 export and deletes the partial file if it fails or is cancelled. */
+    suspend fun run(
+        context: Context, composition: Composition, out: File, bitrate: Int?, hevc: Boolean = false,
+        onProgress: (Float) -> Unit, configure: Transformer.Builder.() -> Unit = {},
+    ) = withContext(Dispatchers.Main) {
+        val done = CompletableDeferred<Unit>()
+        val builder = Transformer.Builder(context).addListener(object : Transformer.Listener {
+            override fun onCompleted(composition: Composition, exportResult: ExportResult) { done.complete(Unit) }
+            override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                done.completeExceptionally(IOException(explain(exportException), exportException))
+            }
+        })
+        if (bitrate != null) {
+            builder.setVideoMimeType(if (hevc) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264)
+                .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                .setEncoderFactory(
+                    DefaultEncoderFactory.Builder(context).setEnableFallback(true)
+                        .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build()).build(),
+                )
+        }
+        builder.configure()
+        val transformer = builder.build()
+        try {
+            transformer.start(composition, out.absolutePath)
+            coroutineScope {
+                val poll = launch {
+                    val holder = ProgressHolder()
+                    while (true) {
+                        if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) onProgress(holder.progress / 100f)
+                        delay(150)
+                    }
+                }
+                try { done.await() } finally { poll.cancel() }
+            }
+            onProgress(1f)
+        } catch (e: Throwable) {
+            runCatching { transformer.cancel() }
+            out.delete()
+            throw e
+        }
+    }
+
+    private fun explain(e: ExportException) = when (e.errorCode) {
+        ExportException.ERROR_CODE_DECODER_INIT_FAILED, ExportException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ->
+            "This phone can't decode one of the clips."
+        ExportException.ERROR_CODE_ENCODER_INIT_FAILED, ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED ->
+            "This phone can't encode at that size. Try a lower resolution."
+        ExportException.ERROR_CODE_IO_FILE_NOT_FOUND, ExportException.ERROR_CODE_IO_NO_PERMISSION ->
+            "One of the files was moved, deleted or can't be opened any more."
+        else -> "The export stopped (${e.errorCodeName})."
+    }
+
+    fun tempFile(context: Context, extension: String): File {
+        val dir = File(context.cacheDir, "work").apply { mkdirs() }
+        return File.createTempFile("render", ".$extension", dir)
+    }
+
+    fun clearTemp(context: Context) { File(context.cacheDir, "work").listFiles()?.forEach { it.delete() } }
+}
+
+/** Moves finished work into the shared gallery. */
+object Gallery {
+    const val FOLDER = "AndroEdit"
+
+    enum class Kind(val mime: String, val extension: String) { VIDEO("video/mp4", "mp4"), AUDIO("audio/mp4", "m4a"), IMAGE("image/jpeg", "jpg"), GIF("image/gif", "gif") }
+
+    private fun stamp() = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+
+    suspend fun save(context: Context, file: File, kind: Kind, prefix: String = "AndroEdit"): Uri = withContext(Dispatchers.IO) {
+        val external = MediaStore.VOLUME_EXTERNAL_PRIMARY
+        val (table, dir) = when (kind) {
+            Kind.VIDEO -> MediaStore.Video.Media.getContentUri(external) to Environment.DIRECTORY_MOVIES
+            Kind.AUDIO -> MediaStore.Audio.Media.getContentUri(external) to Environment.DIRECTORY_MUSIC
+            else -> MediaStore.Images.Media.getContentUri(external) to Environment.DIRECTORY_PICTURES
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "${prefix}_${stamp()}.${kind.extension}")
+            put(MediaStore.MediaColumns.MIME_TYPE, kind.mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/$FOLDER")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(table, values) ?: throw IOException("Android wouldn't create the file.")
+        try {
+            (resolver.openOutputStream(uri) ?: throw IOException("Android wouldn't open the new file.")).use { o -> file.inputStream().use { it.copyTo(o) } }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (e: Throwable) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
+        file.delete()
+        uri
+    }
+
+    data class Item(val uri: Uri, val name: String, val kind: Kind, val bytes: Long, val durationMs: Long, val addedAt: Long)
+
+    /** Everything this app has saved, newest first. */
+    suspend fun list(context: Context): List<Item> = withContext(Dispatchers.IO) {
+        val external = MediaStore.VOLUME_EXTERNAL_PRIMARY
+        val found = mutableListOf<Item>()
+        val tables = listOf(
+            MediaStore.Video.Media.getContentUri(external) to Kind.VIDEO,
+            MediaStore.Audio.Media.getContentUri(external) to Kind.AUDIO,
+            MediaStore.Images.Media.getContentUri(external) to Kind.IMAGE,
+        )
+        for ((table, kind) in tables) {
+            val timed = kind != Kind.IMAGE
+            val columns = buildList {
+                add(MediaStore.MediaColumns._ID); add(MediaStore.MediaColumns.DISPLAY_NAME)
+                add(MediaStore.MediaColumns.SIZE); add(MediaStore.MediaColumns.DATE_ADDED); add(MediaStore.MediaColumns.MIME_TYPE)
+                if (timed) add(MediaStore.MediaColumns.DURATION)
+            }
+            context.contentResolver.query(
+                table, columns.toTypedArray(), "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf("%/$FOLDER/%"), null,
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val k = if (c.getString(4) == "image/gif") Kind.GIF else kind
+                    found += Item(
+                        Uri.withAppendedPath(table, c.getLong(0).toString()), c.getString(1) ?: "File", k,
+                        c.getLong(2), if (timed) c.getLong(5) else 0, c.getLong(3),
+                    )
+                }
+            }
+        }
+        found.sortedByDescending { it.addedAt }
+    }
+
+    suspend fun rename(context: Context, item: Item, name: String) = withContext(Dispatchers.IO) {
+        val clean = name.trim().replace(Regex("[\\\\/:*?\"<>|]"), " ").ifEmpty { return@withContext }
+        context.contentResolver.update(
+            item.uri, ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, "$clean.${item.name.substringAfterLast('.', item.kind.extension)}") }, null, null,
+        )
+    }
+
+    suspend fun delete(context: Context, item: Item) = withContext(Dispatchers.IO) { context.contentResolver.delete(item.uri, null, null) }
+}

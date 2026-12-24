@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">AndroEdit</string>
+    <string name="edit_with">Edit with AndroEdit</string>
+    <string name="channel_render">Exports</string>
+</resources>
