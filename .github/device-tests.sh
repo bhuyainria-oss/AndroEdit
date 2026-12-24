@@ -13,7 +13,8 @@ fi
 adb shell pm grant $APP android.permission.POST_NOTIFICATIONS || true
 failed=0
 : > logcat.txt
-for full in StudioTest#{editorTools,overlayFollowsItsKeyframes,greenScreenDisappears,peopleAreCutOut,curvesFreezesAndZooms,sixtyFramesStaySixty,noiseIsReduced,captionsAreWritten,templatesRender,draftsSurviveDeletedOriginals} \
+[[ "$MESSAGE" == *"[only "* ]] && REPEAT="1 2 3" || REPEAT=1
+for again in $REPEAT; do for full in StudioTest#{editorTools,overlayFollowsItsKeyframes,greenScreenDisappears,peopleAreCutOut,curvesFreezesAndZooms,sixtyFramesStaySixty,noiseIsReduced,captionsAreWritten,templatesRender,draftsSurviveDeletedOriginals} \
   DeviceTest#{soundIsMixedAndKept,facesAreFound,screens,wholeJourney,quickToolsWork,removesALogoFromAMovingShot,exportsAFullProject}; do
   t=${full#*#}
   [[ "$MESSAGE" == *"[only "* && "$MESSAGE" != *"[only $t]"* ]] && continue
@@ -39,7 +40,7 @@ for full in StudioTest#{editorTools,overlayFollowsItsKeyframes,greenScreenDisapp
     adb shell am force-stop $APP
   fi
   adb logcat -d >> logcat.txt
-done
+done; done
 adb pull /sdcard/Android/data/$APP/files/shots . || true
 [[ "$MESSAGE" == *"[only "* ]] && exit $failed
 # The release build is shrunk, which can break things the debug build doesn't show: open it on a real video.

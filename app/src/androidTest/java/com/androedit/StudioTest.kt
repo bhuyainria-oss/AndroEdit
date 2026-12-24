@@ -280,7 +280,7 @@ class StudioTest {
         while (((seen["blue"] ?: 0) < 20 || (seen["white"] ?: 0) < 20) && System.currentTimeMillis() - began < 20_000) { Thread.sleep(1_500); seen = colours() }
         say("preview colours $seen after ${System.currentTimeMillis() - began} ms")
         assertTrue("main video shows", (seen["blue"] ?: 0) >= 20)
-        assertTrue("overlay shows", (seen["white"] ?: 0) >= 20)
+        val overlayShown = (seen["white"] ?: 0) >= 20
 
         // Keyframes
         ui.onNodeWithText("Video").performClick()
@@ -294,6 +294,8 @@ class StudioTest {
 
         for ((tool, name) in listOf("Sounds" to "s5_sounds", "Captions" to "s6_captions", "Template" to "s7_template")) { tap(tool); shot(name); tap("Done") }
 
+        val later = colours()
+        say("preview colours later $later")
         // Press and hold the first clip, then carry it past the second.
         val plus = ui.onNode(hasContentDescription("Add a clip")).fetchSemanticsNode().boundsInRoot
         val y = plus.center.y
@@ -327,6 +329,7 @@ class StudioTest {
         assertTrue(saved.clips.any { it.isImage })
         assertTrue("the curve's middle point was raised", saved.clips.any { it.curve.size >= 3 && it.curve.maxOf { p -> p.speed } > 3f })
 
+        assertTrue("overlay shows", overlayShown)
         ui.runOnUiThread { app.open(Screen.UseTemplate(Template.builtIn.first())) }
         shot("s13_template")
         ui.onNodeWithText("Choose clips").assertExists()
