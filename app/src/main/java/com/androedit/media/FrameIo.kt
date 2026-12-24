@@ -13,7 +13,6 @@ import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
-import kotlin.math.max
 
 private const val WAIT_US = 10_000L
 private const val STALL_MS = 20_000L
@@ -258,12 +257,15 @@ class FrameWriter(
         sound?.let { x ->
             var buffer = ByteBuffer.allocateDirect(256 * 1024)
             val a = MediaCodec.BufferInfo()
-            while (x.sampleTime >= 0) {
+            while (true) {
                 if (x.sampleSize > buffer.capacity()) buffer = ByteBuffer.allocateDirect(x.sampleSize.toInt())
                 val n = x.readSampleData(buffer, 0)
                 if (n < 0) break
-                a.set(0, n, max(0, x.sampleTime), if (x.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
-                muxer.writeSampleData(audioTrack, buffer, a)
+                // Encoders often start a few milliseconds before zero. Those samples are silence and are left out.
+                if (x.sampleTime >= 0) {
+                    a.set(0, n, x.sampleTime, if (x.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                    muxer.writeSampleData(audioTrack, buffer, a)
+                }
                 x.advance()
             }
         }
