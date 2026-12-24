@@ -24,7 +24,9 @@ data class Template(val id: String, val name: String, val about: String, val pro
                 val room = m.sourceMs - want
                 val start = if (room <= 0) 0 else (room * ((turn * 37 + 20) % 100) / 100)
                 val speed = if (slot.steady && want < slot.sourceSpanMs) (want.toFloat() / need).coerceIn(0.1f, 8f) else slot.speed
+                val short = want.toFloat() / slot.sourceSpanMs
                 slot.copy(
+                    curve = if (short < 1f) slot.curve.map { it.copy(speed = (it.speed * short).coerceAtLeast(0.1f)) } else slot.curve,
                     id = newId(), uri = m.uri, isImage = false, width = m.width, height = m.height, sourceMs = m.sourceMs, startMs = start, endMs = start + want,
                     hasAudio = m.hasAudio, fps = m.fps, speed = speed, poses = rebase(slot, need, start, want),
                 )

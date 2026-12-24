@@ -7,10 +7,12 @@ mkdir -p shots "$OUT"
 adb shell pm grant $APP android.permission.POST_NOTIFICATIONS || true
 failed=0
 : > logcat.txt
-for t in soundIsMixedAndKept facesAreFound screens screens wholeJourney quickToolsWork removesALogoFromAMovingShot exportsAFullProject; do
+for full in StudioTest#{editorTools,overlayFollowsItsKeyframes,greenScreenDisappears,peopleAreCutOut,curvesFreezesAndZooms,sixtyFramesStaySixty,noiseIsReduced,captionsAreWritten,templatesRender,draftsSurviveDeletedOriginals} \
+  DeviceTest#{soundIsMixedAndKept,facesAreFound,screens,wholeJourney,quickToolsWork,removesALogoFromAMovingShot,exportsAFullProject}; do
+  t=${full#*#}
   adb logcat -c
   began=$SECONDS
-  timeout 420 adb shell am instrument -w -r -e class $APP.DeviceTest#$t $APP.test/androidx.test.runner.AndroidJUnitRunner > "$OUT/$t.txt" 2>&1
+  timeout 420 adb shell am instrument -w -r -e class $APP.$full $APP.test/androidx.test.runner.AndroidJUnitRunner > "$OUT/$t.txt" 2>&1
   code=$?
   took=$((SECONDS - began))
   if grep -q '^OK (' "$OUT/$t.txt"; then
