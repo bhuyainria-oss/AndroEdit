@@ -11,6 +11,7 @@ import androidx.media3.effect.Crop
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.RgbMatrix
 import androidx.media3.effect.ScaleAndRotateTransformation
+import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
@@ -20,7 +21,6 @@ import com.androedit.model.LayerKind
 import com.androedit.model.Looks
 import com.androedit.model.Project
 import com.androedit.model.Sound
-import com.google.common.collect.ImmutableList
 import kotlin.math.max
 import kotlin.math.min
 
@@ -41,7 +41,7 @@ object Compositor {
         val fx = TimelineFx(project)
         if (fx.isNeeded) stage += fx
         if (!forPreview && project.layers.any { it.kind != LayerKind.COVER }) {
-            stage += OverlayEffect(ImmutableList.of(LayerOverlay(context, project, width, height)))
+            stage += OverlayEffect(listOf<TextureOverlay>(LayerOverlay(context, project, width, height)))
         }
         return Composition.Builder(sequences)
             .setEffects(Effects(emptyList(), stage))
