@@ -150,6 +150,7 @@ fun Timeline(model: EditorModel, onAddClip: () -> Unit, modifier: Modifier = Mod
                     }
                     false
                 } catch (e: PointerEventTimeoutCancellationException) { true }
+                android.util.Log.i("AndroEdit", "press at $at ms, stayed $stayed")
                 if (!stayed || live.clips.size < 2) return@awaitEachGesture
                 model.pause()
                 holding = live.clipIndexAt(at.toLong())
@@ -167,6 +168,7 @@ fun Timeline(model: EditorModel, onAddClip: () -> Unit, modifier: Modifier = Mod
                     val next = dropIndex(List(live.clips.size) { tile }, finger - left).coerceIn(0, live.clips.lastIndex)
                     if (next != dropAt) { dropAt = next; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
                 }
+                android.util.Log.i("AndroEdit", "drop $holding to $dropAt")
                 if (holding != dropAt) model.reorder(holding, dropAt)
                 holding = -1
             }

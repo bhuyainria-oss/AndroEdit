@@ -306,6 +306,7 @@ class StudioTest {
         }
         ui.waitForIdle()
         shot("s8_reordered")
+        say("after the drag, on screen: ${ui.onAllNodes(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Text)).fetchSemanticsNodes().map { it.config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString("") }}, row at $y, plus at $plus")
 
         // The moved clip is still chosen, so its tools are on screen.
         tap("Speed"); tap("Curve"); shot("s9_curve")

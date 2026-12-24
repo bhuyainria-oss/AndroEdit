@@ -16,6 +16,7 @@ failed=0
 for full in StudioTest#{editorTools,overlayFollowsItsKeyframes,greenScreenDisappears,peopleAreCutOut,curvesFreezesAndZooms,sixtyFramesStaySixty,noiseIsReduced,captionsAreWritten,templatesRender,draftsSurviveDeletedOriginals} \
   DeviceTest#{soundIsMixedAndKept,facesAreFound,screens,wholeJourney,quickToolsWork,removesALogoFromAMovingShot,exportsAFullProject}; do
   t=${full#*#}
+  [[ "$MESSAGE" == *"[only "* && "$MESSAGE" != *"[only $t]"* ]] && continue
   adb logcat -c
   began=$SECONDS
   timeout 420 adb shell am instrument -w -r -e class $APP.$full $APP.test/androidx.test.runner.AndroidJUnitRunner > "$OUT/$t.txt" 2>&1
@@ -40,6 +41,7 @@ for full in StudioTest#{editorTools,overlayFollowsItsKeyframes,greenScreenDisapp
   adb logcat -d >> logcat.txt
 done
 adb pull /sdcard/Android/data/$APP/files/shots . || true
+[[ "$MESSAGE" == *"[only "* ]] && exit $failed
 # The release build is shrunk, which can break things the debug build doesn't show: open it on a real video.
 ./gradlew assembleRelease || exit 1
 adb uninstall $APP >/dev/null
