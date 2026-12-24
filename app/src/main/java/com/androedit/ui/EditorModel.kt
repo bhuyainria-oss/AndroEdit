@@ -27,6 +27,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,7 +46,9 @@ sealed interface Pick {
 }
 
 /** The open project, its history, and the player that previews it. */
-class EditorModel(private val app: Application, initial: Project, private val scope: CoroutineScope, private val onSave: (Project) -> Unit) {
+class EditorModel(private val app: Application, initial: Project, private val onSave: (Project) -> Unit) {
+    // The player may only be touched from the main thread, so this scope never leaves it.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val history = History(initial)
     var project by mutableStateOf(initial)
         private set
@@ -133,7 +137,7 @@ class EditorModel(private val app: Application, initial: Project, private val sc
     }
 
     fun release() {
-        listOf(buildJob, seekJob, tickJob, saveJob).forEach { it?.cancel() }
+        scope.cancel()
         player?.let { p ->
             listener?.let(p::removeListener)
             p.release()
@@ -243,7 +247,8 @@ class EditorModel(private val app: Application, initial: Project, private val sc
 
     fun addLayer(make: (from: Long, to: Long) -> Layer) {
         val total = project.durationMs
-        val from = min(positionMs, max(0, total - 500))
+        // Near the end there is no room after the playhead, so the layer covers the last moments instead.
+        val from = if (total - positionMs < 1000) max(0, total - 3000) else positionMs
         val l = make(from, min(total, from + 3000))
         edit { it.copy(layers = it.layers + l) }
         pick = Pick.OfLayer(l.id)

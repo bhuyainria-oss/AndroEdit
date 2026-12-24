@@ -79,7 +79,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -114,8 +113,7 @@ import kotlin.math.sin
 @Composable
 fun EditorScreen(app: AppModel, screen: Screen.Editor) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val model = remember(screen) { EditorModel(context.applicationContext as Application, screen.project, scope, app::saveDraft) }
+    val model = remember(screen) { EditorModel(context.applicationContext as Application, screen.project, app::saveDraft) }
     val snackbar = remember { SnackbarHostState() }
     var exporting by remember { mutableStateOf(false) }
 

@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.net.Uri
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -16,6 +17,8 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -24,6 +27,7 @@ import com.androedit.media.ExportOptions
 import com.androedit.media.Exporter
 import com.androedit.media.FrameReader
 import com.androedit.media.FrameWriter
+import com.androedit.media.Gallery
 import com.androedit.media.MediaProbe
 import com.androedit.media.QuickTools
 import com.androedit.media.RegionRemover
@@ -229,5 +233,51 @@ class DeviceTest {
         assertTrue(app.drafts.isNotEmpty())
         ui.onNode(hasContentDescription("Saved files")).performScrollTo().performClick()
         shot("8_library")
+    }
+
+    private fun waitForSave(what: String) {
+        val began = System.currentTimeMillis()
+        ui.waitUntil(150_000) { ui.onAllNodesWithText("Saved to Movies/AndroEdit").fetchSemanticsNodes().isNotEmpty() || ui.onAllNodesWithText("That didn't work").fetchSemanticsNodes().isNotEmpty() }
+        println("AndroEdit: $what took ${System.currentTimeMillis() - began} ms")
+        ui.onNodeWithText("Saved to Movies/AndroEdit").assertExists()
+    }
+
+    /** Uses the app the way a person would: paint, remove, save; then edit, export, save. */
+    @Test fun wholeJourney() {
+        val app = ViewModelProvider(ui.activity)[AppModel::class.java]
+        val a = video("logo3.mp4", 45, logo = true)
+        ui.runOnUiThread { app.open(Screen.Clean(a)) }
+        val pad = hasContentDescription("Paint over what you want removed")
+        ui.waitUntil(20_000) { ui.onAllNodes(pad).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Box").performClick()
+        ui.onNode(pad).performTouchInput {
+            val pictureW = minOf(width.toFloat(), height * 640f / 360)
+            val pictureH = pictureW * 360 / 640
+            fun at(x: Float, y: Float) = Offset((width - pictureW) / 2 + x / 640 * pictureW, (height - pictureH) / 2 + y / 360 * pictureH)
+            swipe(at(430f, 282f), at(600f, 338f), 400)
+        }
+        shot("9_clean_painted")
+        ui.onNodeWithText("Remove it").performClick()
+        waitForSave("clean-up")
+        shot("10_cleaned")
+        ui.onNodeWithText("Done").performClick()
+        val saved = runBlocking { Gallery.list(context) }
+        assertEquals(Gallery.Kind.VIDEO, saved.first().kind)
+        MediaProbe.frame(context, saved.first().uri, 700)!!.let { f ->
+            var bright = 0
+            for (y in 292 until 328 step 4) for (x in 442 until 588 step 4) if (Color.green(f.copy(Bitmap.Config.ARGB_8888, false).getPixel(x, y)) > 238) bright++
+            assertTrue("the logo should be gone, $bright bright pixels left", bright < 12)
+        }
+
+        ui.runOnUiThread { app.back(); app.newProject(listOf(a, a)) }
+        ui.waitUntil(20_000) { ui.onAllNodesWithText("Export").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Text").performClick()
+        ui.onNodeWithText("Done").performClick()
+        ui.onNodeWithText("Export").performClick()
+        ui.onNodeWithText("480p").performClick()
+        shot("11_export_sheet")
+        ui.onNodeWithText("Export video").performScrollTo().performClick()
+        waitForSave("export")
+        assertEquals(2, runBlocking { Gallery.list(context) }.size - (saved.size - 1))
     }
 }

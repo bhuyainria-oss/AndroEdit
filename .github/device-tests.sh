@@ -7,7 +7,7 @@ mkdir -p shots "$OUT"
 adb shell pm grant $APP android.permission.POST_NOTIFICATIONS || true
 failed=0
 : > logcat.txt
-for t in screens screens screens quickToolsWork removesALogoFromAMovingShot exportsAFullProject; do
+for t in screens screens wholeJourney quickToolsWork removesALogoFromAMovingShot exportsAFullProject; do
   adb logcat -c
   began=$SECONDS
   timeout 420 adb shell am instrument -w -r -e class $APP.DeviceTest#$t $APP.test/androidx.test.runner.AndroidJUnitRunner > "$OUT/$t.txt" 2>&1
