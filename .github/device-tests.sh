@@ -7,7 +7,7 @@ mkdir -p shots "$OUT"
 adb shell pm grant $APP android.permission.POST_NOTIFICATIONS || true
 failed=0
 : > logcat.txt
-for t in removesALogoFromAMovingShot quickToolsWork exportsAFullProject screens; do
+for t in screens quickToolsWork removesALogoFromAMovingShot exportsAFullProject; do
   adb logcat -c
   began=$SECONDS
   timeout 420 adb shell am instrument -w -r -e class $APP.DeviceTest#$t $APP.test/androidx.test.runner.AndroidJUnitRunner > "$OUT/$t.txt" 2>&1
@@ -23,7 +23,7 @@ for t in removesALogoFromAMovingShot quickToolsWork exportsAFullProject screens;
       sleep 4
     fi
     adb logcat -d > "$OUT/$t.log"
-    detail=$( (grep -hE 'stack=' -A4 "$OUT/$t.txt"; grep -hoE 'AndroEdit: .*' "$OUT/$t.log" | sort -u; grep -hE ' (CompositionPlayer|PlaybackVideoGraphWrapper|DefaultVideoFrameProcessor|SurfaceView|FinalShader[A-Za-z]*): ' "$OUT/$t.log" | cut -c20- | head -28; grep -hE 'FATAL EXCEPTION| E (Transformer|CompositionPlayer|ExoPlayer|GlUtil|GlProgram|VFP)' -A10 "$OUT/$t.log") | head -60 | cut -c1-420)
+    detail=$( (grep -hE 'stack=' -A4 "$OUT/$t.txt"; grep -hE ' E AndroEdit *: ' "$OUT/$t.log" | cut -c20- | head -24; grep -hoE 'AndroEdit: .*' "$OUT/$t.log" | grep -v 'blank after' | sort -u; grep -hE ' (CompositionPlayer|PlaybackVideoGraphWrapper|DefaultVideoFrameProcessor|SurfaceView|FinalShader[A-Za-z]*): ' "$OUT/$t.log" | cut -c20- | head -28; grep -hE 'FATAL EXCEPTION| E (Transformer|CompositionPlayer|ExoPlayer|GlUtil|GlProgram|VFP)' -A10 "$OUT/$t.log") | head -60 | cut -c1-420)
     [ -z "$detail" ] && detail=$(tail -25 "$OUT/$t.log" | cut -c1-240)
     detail=${detail//'%'/'%25'}; detail=${detail//$'\r'/}; detail=${detail//$'\n'/'%0A'}
     echo "::error title=$t (exit $code, ${took}s)::$detail"

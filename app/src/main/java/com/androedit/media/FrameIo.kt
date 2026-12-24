@@ -122,12 +122,10 @@ class FrameReader(context: Context, uri: Uri) : Closeable {
     /** Continues from the first frame at or after [us]. */
     fun seek(us: Long) {
         extractor.seekTo(us, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-        if (outputFormat != null) codec.flush() else {
-            // Flushing before the first output would discard the stream's setup data and stall the decoder.
-            codec.stop()
-            codec.configure(format, null, null, 0)
-            codec.start()
-        }
+        // A restart, not a flush: some decoders lose the stream's setup data or stall after flush().
+        codec.stop()
+        codec.configure(format, null, null, 0)
+        codec.start()
         inputDone = false
         outputDone = false
         skipBeforeUs = us

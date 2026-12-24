@@ -88,7 +88,9 @@ class DeviceTest {
         val cut = ui.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes().mapNotNull { n ->
             val r = mutableListOf<TextLayoutResult>()
             n.config[SemanticsActions.GetTextLayoutResult].action?.invoke(r)
-            r.firstOrNull()?.takeIf { it.hasVisualOverflow }?.layoutInput?.text?.text
+            r.firstOrNull()?.takeIf { t ->
+                t.didOverflowHeight || (0 until t.lineCount).any { t.isLineEllipsized(it) || t.getLineRight(it) - t.getLineLeft(it) > t.size.width + 1.5f }
+            }?.layoutInput?.text?.text
         }
         if (cut.isNotEmpty()) println("AndroEdit: cut off on $name: $cut")
         val b = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return null

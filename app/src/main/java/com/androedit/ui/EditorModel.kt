@@ -2,6 +2,7 @@ package com.androedit.ui
 
 import android.app.Application
 import android.net.Uri
+import android.util.Log
 import android.view.SurfaceView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -118,6 +119,7 @@ class EditorModel(private val app: Application, initial: Project, private val sc
                         if (state == Player.STATE_ENDED) { p.pause(); positionMs = max(0, project.durationMs - 1) }
                     }
                     override fun onPlayerError(error: PlaybackException) {
+                        Log.e("AndroEdit", "Preview stopped", error)
                         message = "The preview stopped (${error.errorCodeName}). Your edit is safe."
                         built = null
                     }
@@ -158,7 +160,10 @@ class EditorModel(private val app: Application, initial: Project, private val sc
                 built = state
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) { message = "The preview couldn't show this change." }
+            } catch (e: Exception) {
+                Log.e("AndroEdit", "Preview failed", e)
+                message = "The preview couldn't show this change."
+            }
         }
     }
 
