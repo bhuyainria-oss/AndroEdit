@@ -27,6 +27,7 @@ object Tone {
     val film = Color(0xFF7F93A6)
     val sound = Color(0xFF5FA98F)
     val words = Color(0xFFE0B04C)
+    val speech = Color(0xFFE79AB4)
     val cover = Color(0xFFB08BC9)
     val alert = Color(0xFFFF8A80)
 }

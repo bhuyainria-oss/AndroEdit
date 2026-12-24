@@ -25,23 +25,42 @@ import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.ln
+import kotlin.math.pow
 
 enum class Quality(val label: String, val factor: Float) { SMALL("Smaller file", 0.55f), BALANCED("Balanced", 1f), BEST("Best quality", 1.8f) }
 
-data class ExportOptions(val shortSide: Int = 1080, val quality: Quality = Quality.BALANCED, val hevc: Boolean = false)
+/** [fps] of 0 keeps the clips' own frame rate. */
+data class ExportOptions(val shortSide: Int = 1080, val quality: Quality = Quality.BALANCED, val hevc: Boolean = false, val fps: Int = 0)
 
 object Exporter {
+    // YouTube's recommended upload rates for H.264 at up to 30 frames a second: pixels to bits per second.
+    private val RATES = listOf(230_400 to 1.0e6, 409_920 to 2.5e6, 921_600 to 5.0e6, 2_073_600 to 8.0e6, 3_686_400 to 16.0e6, 8_294_400 to 40.0e6)
+
     fun bitrate(w: Int, h: Int, fps: Float, o: ExportOptions): Int {
-        val bits = w.toDouble() * h * fps.coerceIn(24f, 60f) * 0.11 * o.quality.factor * if (o.hevc) 0.65 else 1.0
-        return bits.toInt().coerceIn(400_000, 80_000_000)
+        val px = w.toDouble() * h
+        val i = RATES.indexOfLast { it.first <= px }.coerceIn(0, RATES.lastIndex - 1)
+        val (p0, r0) = RATES[i]
+        val (p1, r1) = RATES[i + 1]
+        val base = r0 * (px / p0).pow(ln(r1 / r0) / ln(p1.toDouble() / p0))
+        // High frame rates get half as much again, as YouTube advises, with a smooth step between 30 and 48.
+        val rate = 1 + 0.5 * ((fps - 30) / 18.0).coerceIn(0.0, 1.0)
+        return (base * rate * o.quality.factor * if (o.hevc) 0.65 else 1.0).toInt().coerceIn(400_000, 120_000_000)
     }
 
     suspend fun project(context: Context, project: Project, options: ExportOptions, onProgress: (Float) -> Unit): File {
         require(project.clips.isNotEmpty()) { "Add a clip first." }
+        val opened = MediaVault.open(context, project)
+        if (opened.missing.isNotEmpty()) throw IOException("Some files in this project can't be found. Replace or delete what's marked \"File missing\", then export again.")
+        return render(context, opened.project, options, onProgress)
+    }
+
+    private suspend fun render(context: Context, project: Project, options: ExportOptions, onProgress: (Float) -> Unit): File {
         val (w, h) = project.canvasSize(options.shortSide)
+        val fps = if (options.fps == 0) project.fps else options.fps
         val out = tempFile(context, "mp4")
-        val composition = withContext(Dispatchers.Default) { Compositor.build(context, project, w, h, forPreview = false) }
-        run(context, composition, out, bitrate(w, h, 30f, options), options.hevc, onProgress)
+        val composition = withContext(Dispatchers.Default) { Compositor.build(context, project, w, h, forPreview = false, fps = fps) }
+        run(context, composition, out, bitrate(w, h, fps.toFloat(), options), options.hevc, onProgress)
         return out
     }
 

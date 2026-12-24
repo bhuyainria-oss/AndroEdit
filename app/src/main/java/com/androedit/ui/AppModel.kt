@@ -12,7 +12,9 @@ import com.androedit.RenderService
 import com.androedit.media.Exporter
 import com.androedit.media.Gallery
 import com.androedit.media.MediaProbe
+import com.androedit.media.MediaVault
 import com.androedit.model.Project
+import com.androedit.model.Template
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,6 +36,7 @@ sealed interface Screen {
     data class Convert(val uri: Uri, val task: Task) : Screen
     data class Collage(val uris: List<Uri>) : Screen
     data class Photo(val uri: Uri) : Screen
+    data class UseTemplate(val template: Template) : Screen
     data object Library : Screen
 }
 
@@ -44,6 +47,7 @@ data class RenderState(val title: String, val progress: Float = 0f, val finished
 class AppModel(app: Application) : AndroidViewModel(app) {
     val stack = mutableStateListOf<Screen>(Screen.Home)
     val drafts = mutableStateListOf<Project>()
+    val templates = mutableStateListOf<Template>().apply { addAll(Template.builtIn) }
     var render by mutableStateOf<RenderState?>(null)
         private set
     var message by mutableStateOf<String?>(null)
@@ -55,6 +59,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private var job: Job? = null
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
     private val folder = File(app.filesDir, "projects").apply { mkdirs() }
+    private val templateFolder = File(app.filesDir, "templates").apply { mkdirs() }
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -62,7 +67,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             val found = folder.listFiles { f -> f.extension == "json" }.orEmpty()
                 .mapNotNull { runCatching { json.decodeFromString<Project>(it.readText()) }.getOrNull() }
                 .sortedByDescending { it.updatedAt }
-            withContext(Dispatchers.Main) { drafts.addAll(found) }
+            val mine = templateFolder.listFiles { f -> f.extension == "json" }.orEmpty().sortedByDescending { it.lastModified() }
+                .mapNotNull { runCatching { json.decodeFromString<Template>(it.readText()) }.getOrNull() }
+            withContext(Dispatchers.Main) { drafts.addAll(found); templates.addAll(0, mine) }
+            MediaVault.tidy(app, found)
         }
     }
 
@@ -80,6 +88,30 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             if (clips.size < uris.size) message = if (clips.isEmpty()) "Android couldn't open that file." else "Some files couldn't be opened and were left out."
             if (clips.isNotEmpty()) open(Screen.Editor(Project(name = "Edit ${drafts.size + 1}", clips = clips), panel))
         }
+    }
+
+    fun fillTemplate(template: Template, uris: List<Uri>) {
+        if (uris.isEmpty() || opening) return
+        opening = true
+        viewModelScope.launch {
+            val media = uris.mapNotNull { uri -> try { MediaProbe.clip(getApplication(), uri) } catch (e: CancellationException) { throw e } catch (e: Exception) { null } }
+            opening = false
+            if (media.isEmpty()) { message = "Android couldn't open those files."; return@launch }
+            if (stack.last() is Screen.UseTemplate) back()
+            open(Screen.Editor(template.fill(media).copy(name = "${template.name} ${drafts.size + 1}")))
+        }
+    }
+
+    fun saveTemplate(project: Project, name: String) {
+        val t = Template.from(project, name.trim().ifEmpty { "My template" })
+        templates.add(0, t)
+        message = "Saved. You'll find it under Templates on the home screen."
+        viewModelScope.launch(Dispatchers.IO) { File(templateFolder, "${t.id}.json").writeText(json.encodeToString(Template.serializer(), t)) }
+    }
+
+    fun deleteTemplate(t: Template) {
+        templates.remove(t)
+        viewModelScope.launch(Dispatchers.IO) { File(templateFolder, "${t.id}.json").delete() }
     }
 
     fun saveDraft(project: Project) {

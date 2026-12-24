@@ -10,6 +10,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
 import androidx.media3.effect.BitmapOverlay
+import com.androedit.model.KeyMode
 import com.androedit.model.Layer
 import com.androedit.model.LayerKind
 import com.androedit.model.LayerMotion
@@ -19,6 +20,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
+
+/** Layers drawn on a canvas; covers and overlay videos are drawn by the GPU instead. */
+val Layer.painted get() = kind != LayerKind.COVER && kind != LayerKind.VIDEO
 
 /** Draws text, stickers and pictures. The preview and the export both use it, so they always match. */
 class LayerPainter(private val context: Context) {
@@ -30,6 +34,17 @@ class LayerPainter(private val context: Context) {
     fun image(uri: String): Bitmap? = images.getOrPut(uri) {
         runCatching { MediaProbe.loadBitmap(context, Uri.parse(uri), 1280) }.getOrNull()
     }
+
+    /** Removes the background of a picture layer ahead of time. Slow, and not allowed on the main thread. */
+    fun prepare(l: Layer) {
+        if (l.kind != LayerKind.IMAGE || l.cutout.mode == KeyMode.NONE || cuts.containsKey(cutKey(l))) return
+        val original = MediaProbe.loadBitmap(context, Uri.parse(l.uri), 1280)
+        cuts[cutKey(l)] = PictureCutout.apply(original, l.cutout)
+    }
+
+    private val cuts = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
+    private fun cutKey(l: Layer) = l.cutout.run { "${l.uri} $mode $color $reach $softness" }
+    private fun picture(l: Layer): Bitmap? = if (l.cutout.mode == KeyMode.NONE) image(l.uri) else cuts[cutKey(l)] ?: image(l.uri)
 
     private data class Motion(val alpha: Float, val dy: Float, val dx: Float, val scale: Float, val turn: Float, val letters: Float)
 
@@ -54,24 +69,26 @@ class LayerPainter(private val context: Context) {
     }
 
     /** Changes only when the picture would, so unchanged frames are not redrawn. */
-    fun stateKey(layers: List<Layer>, ms: Long): Any = layers.filter { it.kind != LayerKind.COVER && it.visibleAt(ms) }.map { it.id to motion(it, ms) }
+    fun stateKey(layers: List<Layer>, ms: Long): Any = layers.filter { it.painted && it.visibleAt(ms) }
+        .map { l -> Triple(l.id, motion(l, ms), l.at(ms).pose(0) to l.words.indexOfLast { it.startMs <= ms }) }
 
     fun draw(canvas: Canvas, w: Float, h: Float, layers: List<Layer>, ms: Long, animate: Boolean = true) {
-        for (l in layers) {
-            if (l.kind == LayerKind.COVER || !l.visibleAt(ms)) continue
+        for (raw in layers) {
+            if (!raw.painted || !raw.visibleAt(ms)) continue
+            val l = raw.at(ms)
             val m = if (animate) motion(l, ms) else Motion(1f, 0f, 0f, 1f, 0f, 1f)
             canvas.save()
             canvas.translate((l.x + m.dx) * w, l.y * h + m.dy * w)
             canvas.rotate(l.rotation + m.turn)
             canvas.scale(m.scale, m.scale)
             val alpha = (l.opacity * m.alpha).coerceIn(0f, 1f)
-            if (l.kind == LayerKind.IMAGE) drawImage(canvas, l, w, alpha) else drawText(canvas, l, w, alpha, m.letters)
+            if (l.kind == LayerKind.IMAGE) drawImage(canvas, l, w, alpha) else drawText(canvas, l, w, alpha, m.letters, ms)
             canvas.restore()
         }
     }
 
     private fun drawImage(canvas: Canvas, l: Layer, w: Float, alpha: Float) {
-        val b = image(l.uri) ?: return
+        val b = picture(l) ?: return
         val half = l.size * w / 2
         val halfH = half * b.height / b.width
         fill.reset()
@@ -81,7 +98,7 @@ class LayerPainter(private val context: Context) {
         canvas.drawBitmap(b, null, RectF(-half, -halfH, half, halfH), fill)
     }
 
-    private fun drawText(canvas: Canvas, l: Layer, w: Float, alpha: Float, letters: Float) {
+    private fun drawText(canvas: Canvas, l: Layer, w: Float, alpha: Float, letters: Float, ms: Long) {
         val size = l.size * w
         fill.reset()
         fill.isAntiAlias = true
@@ -90,7 +107,7 @@ class LayerPainter(private val context: Context) {
         fill.textAlign = Paint.Align.CENTER
         fill.color = l.color.toInt()
         fill.alpha = (alpha * Color.alpha(l.color.toInt())).toInt()
-        val lines = l.text.split("\n")
+        val lines = wrap(l)
         val lineH = size * 1.18f
         val metrics = fill.fontMetrics
         val top = -lineH * lines.size / 2
@@ -125,18 +142,53 @@ class LayerPainter(private val context: Context) {
                 canvas.drawText(text, x, y, stroke)
             }
             canvas.drawText(text, x, y, fill)
+            if (l.highlight != 0L) drawSpoken(canvas, l, lines, i, y, ms, alpha)
         }
+    }
+
+    /** Draws the word being spoken again, in the highlight colour. */
+    private fun drawSpoken(canvas: Canvas, l: Layer, lines: List<String>, line: Int, y: Float, ms: Long, alpha: Float) {
+        val now = l.words.indexOfLast { it.startMs <= ms }
+        if (now < 0) return
+        val before = lines.take(line).sumOf { it.split(' ').size }
+        val here = lines[line].split(' ')
+        val i = now - before
+        if (i !in here.indices) return
+        val left = -fill.measureText(lines[line]) / 2 + fill.measureText(here.take(i).joinToString("") { "$it " })
+        fill.color = l.highlight.toInt()
+        fill.alpha = (alpha * 255).toInt()
+        fill.textAlign = Paint.Align.LEFT
+        fill.clearShadowLayer()
+        canvas.drawText(here[i], left, y, fill)
+        fill.textAlign = Paint.Align.CENTER
+        fill.color = l.color.toInt()
+    }
+
+    /** Captions wrap by themselves to stay inside the picture; other text breaks where the user put a line break. */
+    private fun wrap(l: Layer): List<String> {
+        if (!l.caption) return l.text.split("\n")
+        val size = fill.textSize
+        fill.textSize = 100f
+        val room = 0.9f / l.size * 100f
+        val out = mutableListOf<String>()
+        for (word in l.text.split(' ')) {
+            val last = out.lastOrNull()
+            if (last != null && fill.measureText("$last $word") <= room) out[out.lastIndex] = "$last $word" else out += word
+        }
+        fill.textSize = size
+        return out.ifEmpty { listOf("") }
     }
 
     /** Half-width and half-height as fractions of the canvas width, for hit testing. */
     fun halfExtent(l: Layer): Pair<Float, Float> = when (l.kind) {
         LayerKind.IMAGE -> image(l.uri).let { b -> l.size / 2 to l.size / 2 * (if (b == null) 1f else b.height.toFloat() / b.width) }
         LayerKind.COVER -> l.coverW / 2 to l.coverH / 2
+        LayerKind.VIDEO -> l.size / 2 to l.size / 2 / l.shape
         else -> {
             fill.reset()
             fill.textSize = 100f
             fill.typeface = typeface(l)
-            val lines = l.text.split("\n")
+            val lines = wrap(l)
             (lines.maxOf { fill.measureText(it) } / 100f * l.size / 2 + l.size * 0.3f) to (l.size * 1.18f * lines.size / 2 + l.size * 0.12f)
         }
     }
@@ -155,7 +207,7 @@ class LayerPainter(private val context: Context) {
 
 /** Puts the painted layers into an export. */
 class LayerOverlay(context: Context, private val project: Project, width: Int, height: Int) : BitmapOverlay() {
-    private val painter = LayerPainter(context)
+    private val painter = LayerPainter(context).also { p -> project.layers.forEach(p::prepare) }
     private val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     private val canvas = Canvas(bitmap)
     private var key: Any? = null

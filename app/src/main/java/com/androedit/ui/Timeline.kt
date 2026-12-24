@@ -1,5 +1,6 @@
 package com.androedit.ui
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -44,15 +46,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,9 +71,9 @@ import androidx.compose.ui.zIndex
 import com.androedit.model.Clip
 import com.androedit.model.Layer
 import com.androedit.model.LayerKind
-import com.androedit.model.Project
 import com.androedit.model.Sound
 import com.androedit.model.Transition
+import com.androedit.model.dropIndex
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -106,8 +114,63 @@ fun Timeline(model: EditorModel, onAddClip: () -> Unit, modifier: Modifier = Mod
         if (!byHand) scroll.scrollTo((model.positionMs * pxPerMs).roundToInt())
     }
 
+    val haptic = LocalHapticFeedback.current
+    LaunchedEffect(model.snapLine) { if (model.snapLine != null) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+    var holding by remember { mutableIntStateOf(-1) }
+    var dropAt by remember { mutableIntStateOf(0) }
+    var finger by remember { mutableFloatStateOf(0f) }
+    val live by rememberUpdatedState(project)
+
     BoxWithConstraints(
         modifier.background(Tone.ink).pointerInput(Unit) {
+            // Press and hold a clip to pick it up. This listens before the scroller does, so the two don't fight.
+            val rowTop = 24.dp.toPx()
+            val rowEnd = rowTop + 58.dp.toPx()
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                if (down.position.y !in rowTop..rowEnd || live.clips.size < 2) return@awaitEachGesture
+                val at = (scroll.value + down.position.x - size.width / 2f) / scale
+                if (at < 0 || at >= live.durationMs) return@awaitEachGesture
+                // Holding a trim handle still is not picking the clip up.
+                (model.pick as? Pick.OfClip)?.let { pick ->
+                    val i = live.clips.indexOfFirst { it.id == pick.id }
+                    val from = live.clipStart(i.coerceAtLeast(0)) * scale
+                    val to = from + (live.clips.getOrNull(i)?.durationMs ?: 0) * scale
+                    val x = at * scale
+                    val grip = 22.dp.toPx()
+                    if (i >= 0 && (x in from..from + grip || x in to - grip..to)) return@awaitEachGesture
+                }
+                val stayed = try {
+                    withTimeout(viewConfiguration.longPressTimeoutMillis) {
+                        while (true) {
+                            val e = awaitPointerEvent(PointerEventPass.Initial)
+                            val c = e.changes.firstOrNull { it.id == down.id }
+                            if (c == null || !c.pressed || e.changes.size > 1 || (c.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+                        }
+                    }
+                    false
+                } catch (e: PointerEventTimeoutCancellationException) { true }
+                if (!stayed || live.clips.size < 2) return@awaitEachGesture
+                model.pause()
+                holding = live.clipIndexAt(at.toLong())
+                dropAt = holding
+                finger = down.position.x
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                val tile = minOf(56.dp.toPx(), size.width.toFloat() / live.clips.size)
+                val left = (size.width - tile * live.clips.size) / 2
+                while (true) {
+                    val e = awaitPointerEvent(PointerEventPass.Initial)
+                    val c = e.changes.firstOrNull { it.id == down.id } ?: break
+                    e.changes.forEach { it.consume() }
+                    if (!c.pressed) break
+                    finger = c.position.x
+                    val next = dropIndex(List(live.clips.size) { tile }, finger - left).coerceIn(0, live.clips.lastIndex)
+                    if (next != dropAt) { dropAt = next; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                }
+                if (holding != dropAt) model.reorder(holding, dropAt)
+                holding = -1
+            }
+        }.pointerInput(Unit) {
             // Pinch to zoom, without taking single-finger drags from the scroller.
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -125,7 +188,7 @@ fun Timeline(model: EditorModel, onAddClip: () -> Unit, modifier: Modifier = Mod
         val total = with(density) { (project.durationMs * pxPerMs).toDp() }
         Column(Modifier.fillMaxSize().horizontalScroll(scroll).padding(horizontal = half)) {
             Ruler(project.durationMs, dpPerSecond, total)
-            Row(Modifier.height(58.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.height(58.dp).alpha(if (holding >= 0) 0f else 1f), verticalAlignment = Alignment.CenterVertically) {
                 project.clips.forEachIndexed { i, c ->
                     ClipBar(model, c, pxPerMs, (model.pick as? Pick.OfClip)?.id == c.id)
                     if (i < project.clips.lastIndex) Joint(c.transition) { model.pick = Pick.OfClip(c.id); model.panel = Panel.TRANSITION }
@@ -145,7 +208,9 @@ fun Timeline(model: EditorModel, onAddClip: () -> Unit, modifier: Modifier = Mod
                 }
             }
         }
+        model.snapLine?.let { ms -> Canvas(Modifier.fillMaxSize()) { val x = size.width / 2 - scroll.value + ms * pxPerMs; drawLine(Tone.paper, Offset(x, 0f), Offset(x, size.height), 1.5.dp.toPx()) } }
         Playhead(Modifier.align(Alignment.TopCenter))
+        if (holding in project.clips.indices) ReorderRow(project.clips, holding, dropAt.coerceIn(project.clips.indices), finger, Modifier.offset(y = 20.dp).background(Tone.ink))
     }
 }
 
@@ -213,63 +278,73 @@ private fun ClipBar(model: EditorModel, clip: Clip, pxPerMs: Float, selected: Bo
             }
         }
         val tags = listOfNotNull(
-            if (clip.speed != 1f) "%.2gx".format(clip.speed) else null,
+            if (clip.uri in model.missing) "File missing" else null,
+            if (!clip.steady) "Curve" else if (clip.speed != 1f) "%.2gx".format(clip.speed) else null,
             if (clip.hasAudio && clip.volume <= 0f) "Muted" else null,
         )
         if (tags.isNotEmpty()) Text(
             tags.joinToString(" · "), Modifier.align(Alignment.BottomStart).padding(5.dp).background(Color(0xB3000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
             style = MaterialTheme.typography.labelSmall, maxLines = 1,
         )
+        if (clip.poses.isNotEmpty()) Diamonds(clip.poses.filter { it.atMs in clip.startMs..clip.endMs }.map { clip.time.toTimeline(it.atMs - clip.startMs) }, pxPerMs, Modifier.matchParentSize())
         if (selected) {
-            val current by rememberUpdatedState(clip)
-            Handle(Modifier.align(Alignment.CenterStart), "Trim start") { dx ->
-                val by = (dx / pxPerMs * if (current.isImage) 1f else current.speed).roundToLong()
-                model.clipEdit("trim") { c ->
-                    if (c.isImage) c.copy(endMs = (c.endMs - by).coerceIn(Project.MIN_CLIP_MS, c.sourceMs))
-                    else c.copy(startMs = (c.startMs + by).coerceIn(0, max(0, c.endMs - Project.MIN_CLIP_MS)))
-                }
-            }
-            Handle(Modifier.align(Alignment.CenterEnd), "Trim end") { dx ->
-                val by = (dx / pxPerMs * if (current.isImage) 1f else current.speed).roundToLong()
-                model.clipEdit("trim") { c -> c.copy(endMs = (c.endMs + by).coerceIn(c.startMs + Project.MIN_CLIP_MS, c.sourceMs)) }
-            }
+            val reach = with(density) { (SNAP_DP.dp.toPx() / pxPerMs).toLong() }
+            Handle(Modifier.align(Alignment.CenterStart), "Trim start", pxPerMs, model) { model.dragClip(clip.id, EditorModel.Edge.START, it, reach) }
+            Handle(Modifier.align(Alignment.CenterEnd), "Trim end", pxPerMs, model) { model.dragClip(clip.id, EditorModel.Edge.END, it, reach) }
+        }
+    }
+}
+
+/** How close, on screen, something has to be before it snaps. */
+private const val SNAP_DP = 9
+
+/** Reports how far the finger has gone in total, in milliseconds, since it went down. */
+private fun Modifier.dragBy(pxPerMs: () -> Float, model: EditorModel, onDrag: (Long) -> Unit) = pointerInput(Unit) {
+    var total = 0f
+    detectHorizontalDragGestures(
+        onDragStart = { total = 0f; model.grab() }, onDragEnd = { model.letGo() }, onDragCancel = { model.letGo() },
+    ) { change, dx -> change.consume(); total += dx; onDrag((total / pxPerMs()).roundToLong()) }
+}
+
+@Composable
+private fun Handle(modifier: Modifier, label: String, pxPerMs: Float, model: EditorModel, onDrag: (Long) -> Unit) {
+    val drag by rememberUpdatedState(onDrag)
+    val scale by rememberUpdatedState(pxPerMs)
+    Box(
+        modifier.width(20.dp).fillMaxHeight().background(Tone.pencil).semantics { contentDescription = label }.dragBy({ scale }, model) { drag(it) },
+        contentAlignment = Alignment.Center,
+    ) { Box(Modifier.width(2.dp).height(16.dp).background(Tone.onPencil)) }
+}
+
+/** Marks keyframes along a bar. */
+@Composable
+private fun Diamonds(at: List<Long>, pxPerMs: Float, modifier: Modifier) {
+    Canvas(modifier) {
+        val r = 5.dp.toPx()
+        for (ms in at) {
+            val c = Offset(ms * pxPerMs, size.height - r - 3.dp.toPx())
+            val p = Path().apply { moveTo(c.x, c.y - r); lineTo(c.x + r, c.y); lineTo(c.x, c.y + r); lineTo(c.x - r, c.y); close() }
+            drawPath(p, Tone.paper)
+            drawPath(p, Tone.ink, style = Stroke(1.5.dp.toPx()))
         }
     }
 }
 
 @Composable
-private fun Handle(modifier: Modifier, label: String, onDrag: (Float) -> Unit) {
-    val drag by rememberUpdatedState(onDrag)
-    Box(
-        modifier.width(20.dp).fillMaxHeight().background(Tone.pencil).semantics { contentDescription = label }
-            .pointerInput(Unit) { detectHorizontalDragGestures { change, dx -> change.consume(); drag(dx) } },
-        contentAlignment = Alignment.Center,
-    ) { Box(Modifier.width(2.dp).height(16.dp).background(Tone.onPencil)) }
-}
-
-@Composable
 private fun LayerBar(model: EditorModel, layer: Layer, pxPerMs: Float) {
     val selected = (model.pick as? Pick.OfLayer)?.id == layer.id
-    val tone = if (layer.kind == LayerKind.COVER) Tone.cover else Tone.words
+    val tone = when (layer.kind) { LayerKind.COVER -> Tone.cover; LayerKind.VIDEO -> Tone.film; else -> if (layer.caption) Tone.speech else Tone.words }
     val label = when (layer.kind) {
         LayerKind.COVER -> if (layer.keys.isEmpty()) "Cover" else "Face cover"
-        LayerKind.IMAGE -> "Picture"
+        LayerKind.IMAGE -> if (layer.uri in model.missing) "File missing" else "Picture"
+        LayerKind.VIDEO -> if (layer.uri in model.missing) "File missing" else "Video"
         else -> layer.text.replace('\n', ' ')
     }
     Bar(
-        layer.startMs, layer.endMs - layer.startMs, pxPerMs, tone, selected, label,
+        model, layer.startMs, layer.endMs - layer.startMs, pxPerMs, tone, selected, label,
         onPick = { model.pick = if (selected) null else Pick.OfLayer(layer.id); model.panel = null },
-        onMove = { by ->
-            model.layerEdit("slide") {
-                val span = it.endMs - it.startMs
-                val s = (it.startMs + by).coerceIn(0, max(0, model.project.durationMs - span))
-                val moved = s - it.startMs
-                it.copy(startMs = s, endMs = s + span, keys = it.keys.map { k -> k.copy(atMs = k.atMs + moved) })
-            }
-        },
-        onStart = { by -> model.layerEdit("edge") { it.copy(startMs = (it.startMs + by).coerceIn(0, it.endMs - 200)) } },
-        onEnd = { by -> model.layerEdit("edge") { it.copy(endMs = (it.endMs + by).coerceIn(it.startMs + 200, max(it.startMs + 200, model.project.durationMs))) } },
-    )
+        onDrag = { edge, by, reach -> model.dragLayer(layer.id, edge, by, reach) },
+    ) { if (layer.poses.isNotEmpty()) Diamonds(layer.poses.filter { layer.visibleAt(it.atMs) }.map { it.atMs - layer.startMs }, pxPerMs, Modifier.fillMaxSize()) }
 }
 
 @Composable
@@ -279,16 +354,9 @@ private fun SoundBar(model: EditorModel, sound: Sound, pxPerMs: Float) {
     val peaks = model.peaks[sound.uri]
     val room = max(1L, model.project.durationMs - sound.atMs)
     Bar(
-        sound.atMs, if (sound.loop) room else min(room, sound.durationMs), pxPerMs, Tone.sound, selected, sound.name,
+        model, sound.atMs, if (sound.loop) room else min(room, sound.durationMs), pxPerMs, Tone.sound, selected, if (sound.uri in model.missing) "File missing" else sound.name,
         onPick = { model.pick = if (selected) null else Pick.OfSound(sound.id); model.panel = null },
-        onMove = { by -> model.soundEdit("slide") { it.copy(atMs = (it.atMs + by).coerceIn(0, max(0, model.project.durationMs - 500))) } },
-        onStart = { by ->
-            model.soundEdit("edge") {
-                val s = (it.startMs + by).coerceIn(0, it.endMs - 200)
-                it.copy(startMs = s, atMs = max(0, it.atMs + s - it.startMs))
-            }
-        },
-        onEnd = { by -> model.soundEdit("edge") { it.copy(endMs = (it.endMs + by).coerceIn(it.startMs + 200, it.sourceMs)) } },
+        onDrag = { edge, by, reach -> model.dragSound(sound.id, edge, by, reach) },
     ) {
         if (peaks != null && peaks.isNotEmpty()) Canvas(Modifier.fillMaxSize()) {
             val step = 3.dp.toPx()
@@ -306,26 +374,47 @@ private fun SoundBar(model: EditorModel, sound: Sound, pxPerMs: Float) {
 
 @Composable
 private fun Bar(
-    startMs: Long, spanMs: Long, pxPerMs: Float, tone: Color, selected: Boolean, label: String,
-    onPick: () -> Unit, onMove: (Long) -> Unit, onStart: (Long) -> Unit, onEnd: (Long) -> Unit, background: @Composable () -> Unit = {},
+    model: EditorModel, startMs: Long, spanMs: Long, pxPerMs: Float, tone: Color, selected: Boolean, label: String,
+    onPick: () -> Unit, onDrag: (EditorModel.Edge, Long, Long) -> Unit, background: @Composable () -> Unit = {},
 ) {
     val density = LocalDensity.current
-    val move by rememberUpdatedState(onMove)
+    val drag by rememberUpdatedState(onDrag)
     val perMs by rememberUpdatedState(pxPerMs)
+    val near = with(density) { SNAP_DP.dp.toPx() }
     Box(
         Modifier.offset(x = with(density) { (startMs * pxPerMs).toDp() }).width(with(density) { (spanMs * pxPerMs).toDp() }.coerceAtLeast(6.dp)).fillMaxHeight()
             .clip(RoundedCornerShape(5.dp)).background(tone).clickable(onClick = onPick)
             .then(
                 if (!selected) Modifier else Modifier.border(2.dp, Tone.paper, RoundedCornerShape(5.dp))
-                    .pointerInput(Unit) { detectHorizontalDragGestures { c, dx -> c.consume(); move((dx / perMs).roundToLong()) } },
+                    .dragBy({ perMs }, model) { drag(EditorModel.Edge.BODY, it, (near / perMs).toLong()) },
             ),
         contentAlignment = Alignment.CenterStart,
     ) {
         background()
         Text(label, Modifier.padding(horizontal = if (selected) 24.dp else 8.dp), style = MaterialTheme.typography.labelMedium, color = Tone.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (selected) {
-            Handle(Modifier.align(Alignment.CenterStart), "Move start") { onStart((it / perMs).roundToLong()) }
-            Handle(Modifier.align(Alignment.CenterEnd), "Move end") { onEnd((it / perMs).roundToLong()) }
+            Handle(Modifier.align(Alignment.CenterStart), "Move start", pxPerMs, model) { drag(EditorModel.Edge.START, it, (near / perMs).toLong()) }
+            Handle(Modifier.align(Alignment.CenterEnd), "Move end", pxPerMs, model) { drag(EditorModel.Edge.END, it, (near / perMs).toLong()) }
         }
+    }
+}
+
+/** While a clip is held, every clip shrinks to an equal tile, so long and short ones are equally easy to pass. */
+@Composable
+private fun ReorderRow(clips: List<Clip>, held: Int, target: Int, fingerX: Float, modifier: Modifier) {
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier.fillMaxWidth().height(64.dp)) {
+        val tile = minOf(56.dp, maxWidth / clips.size)
+        val left = (maxWidth - tile * clips.size) / 2
+        val order = clips.indices.toMutableList().apply { add(target, removeAt(held)) }
+        order.forEachIndexed { place, i ->
+            val x by animateDpAsState(left + tile * place, label = "tile")
+            if (i != held) Thumb(clips[i].uri, if (clips[i].isImage) 0 else clips[i].startMs / 1000 * 1000, Modifier.offset(x = x, y = 6.dp).size(tile - 2.dp, 52.dp).clip(RoundedCornerShape(6.dp)), clips[i].isImage)
+        }
+        val c = clips[held]
+        Thumb(
+            c.uri, if (c.isImage) 0 else c.startMs / 1000 * 1000,
+            Modifier.offset(x = with(density) { fingerX.toDp() } - 32.dp).size(64.dp).clip(RoundedCornerShape(8.dp)).border(2.dp, Tone.pencil, RoundedCornerShape(8.dp)), c.isImage,
+        )
     }
 }

@@ -175,7 +175,7 @@ object QuickTools {
                     coroutineContext.ensureActive()
                     val uri = Uri.parse(clip.uri)
                     val picture = if (clip.isImage) MediaProbe.loadBitmap(context, uri, 960)
-                    else MediaProbe.frame(context, uri, clip.startMs + (at * clip.speed).toLong(), maxSide = 960)
+                    else MediaProbe.frame(context, uri, clip.sourceAt(at), maxSide = 960)
                     if (picture != null) {
                         val faces = Tasks.await(detector.process(InputImage.fromBitmap(picture, 0)))
                         seen += at to faces.map { f ->
@@ -194,6 +194,54 @@ object QuickTools {
         } finally { detector.close() }
         found
     }
+}
+
+/** Removes the background of still pictures. */
+object PictureCutout {
+    /** Blocks, so call it from a worker thread. */
+    fun apply(picture: Bitmap, cutout: com.androedit.model.Cutout): Bitmap {
+        val w = picture.width
+        val h = picture.height
+        val px = IntArray(w * h)
+        val source = if (picture.config == Bitmap.Config.ARGB_8888) picture else picture.copy(Bitmap.Config.ARGB_8888, false)
+        source.getPixels(px, 0, w, 0, 0, w, h)
+        if (cutout.mode == com.androedit.model.KeyMode.PERSON) people(source, px) else screen(px, cutout)
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun people(picture: Bitmap, px: IntArray) {
+        val s = com.google.mlkit.vision.segmentation.Segmentation.getClient(
+            com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions.Builder().setDetectorMode(com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions.SINGLE_IMAGE_MODE).build(),
+        )
+        try {
+            val m = Tasks.await(s.process(InputImage.fromBitmap(picture, 0)))
+            val v = m.buffer.order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
+            for (y in 0 until picture.height) for (x in 0 until picture.width) {
+                val keep = ((v.get(y * m.height / picture.height * m.width + x * m.width / picture.width) - 0.3f) / 0.4f).coerceIn(0f, 1f)
+                fade(px, y * picture.width + x, keep)
+            }
+        } finally { s.close() }
+    }
+
+    /** The same colour distance the GPU uses for video. */
+    fun screen(px: IntArray, cutout: com.androedit.model.Cutout) {
+        fun cb(r: Float, g: Float, b: Float) = -0.1146f * r - 0.3854f * g + 0.5f * b
+        fun cr(r: Float, g: Float, b: Float) = 0.5f * r - 0.4542f * g - 0.0458f * b
+        val k = rgb(cutout.color)
+        val kb = cb(k[0], k[1], k[2])
+        val kr = cr(k[0], k[1], k[2])
+        val near = 0.06f + cutout.reach * 0.3f
+        val band = 0.02f + cutout.softness * 0.2f
+        for (i in px.indices) {
+            val r = (px[i] shr 16 and 255) / 255f
+            val g = (px[i] shr 8 and 255) / 255f
+            val b = (px[i] and 255) / 255f
+            val t = ((kotlin.math.hypot(cb(r, g, b) - kb, cr(r, g, b) - kr) - near) / band).coerceIn(0f, 1f)
+            fade(px, i, t * t * (3 - 2 * t))
+        }
+    }
+
+    private fun fade(px: IntArray, i: Int, keep: Float) { px[i] = (px[i] and 0xFFFFFF) or (((px[i] ushr 24) * keep).toInt() shl 24) }
 }
 
 /** Maps positions in a source frame to positions on the project canvas. */

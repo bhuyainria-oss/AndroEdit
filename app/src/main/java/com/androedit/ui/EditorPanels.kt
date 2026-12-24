@@ -57,12 +57,14 @@ import androidx.compose.ui.unit.sp
 import com.androedit.media.MediaProbe
 import com.androedit.model.Adjust
 import com.androedit.model.Backdrop
+import com.androedit.model.Captions
 import com.androedit.model.Clip
 import com.androedit.model.Layer
 import com.androedit.model.LayerKind
 import com.androedit.model.LayerMotion
 import com.androedit.model.Looks
 import com.androedit.model.Ratio
+import com.androedit.model.SpeedShape
 import com.androedit.model.Transition
 import com.androedit.model.TypeFace
 import com.androedit.model.VideoFx
@@ -83,7 +85,7 @@ private val STICKERS = ("😀 😂 🥹 😍 😎 🤩 🥳 😴 🤯 😱 😭 
     "🎂 🎉 🎁 🎈 🎵 🎬 📸 🎮 ⚽ 🏀 🏆 🚗 ✈️ 🚀 🏝️ 🏠 🐶 🐱 🦊 🐼 🦄 🐢 🦋 ✅ ❌ ❗ ❓ 💬 💡 📍 ⏰ 💰 👉 👈 👆 👇 ➡️ ⬅️").split(" ")
 
 @Composable
-fun PanelHost(model: EditorModel, panel: Panel) {
+fun PanelHost(app: AppModel, model: EditorModel, panel: Panel) {
     Column(Modifier.fillMaxWidth().background(Tone.bench).imePadding().padding(start = 16.dp, end = 8.dp, bottom = 8.dp)) {
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title(panel), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
@@ -107,6 +109,12 @@ fun PanelHost(model: EditorModel, panel: Panel) {
                 Panel.COVER -> CoverPanel(model)
                 Panel.SOUND -> SoundPanel(model)
                 Panel.VOICE -> VoicePanel(model)
+                Panel.ZOOM -> ZoomPanel(model)
+                Panel.CUTOUT -> CutoutPanel(model)
+                Panel.OVERLAY -> OverlayPanel(model)
+                Panel.CAPTIONS -> CaptionsPanel(app, model)
+                Panel.LIBRARY -> SoundLibraryPanel(model)
+                Panel.TEMPLATE -> SaveTemplatePanel(app, model)
                 Panel.CROP -> Unit
             }
         }
@@ -118,10 +126,12 @@ private fun title(p: Panel) = when (p) {
     Panel.TURN -> "Turn and flip"; Panel.LOOKS -> "Looks"; Panel.ADJUST -> "Adjust"; Panel.EFFECTS -> "Effects"
     Panel.TRANSITION -> "Transition to the next clip"; Panel.CANVAS -> "Canvas"; Panel.TEXT -> "Text"; Panel.STYLE -> "Style"
     Panel.MOTION -> "Motion"; Panel.STICKER -> "Stickers"; Panel.COVER -> "Cover an area"; Panel.SOUND -> "Sound"; Panel.VOICE -> "Voice-over"
+    Panel.ZOOM -> "Zoom and position"; Panel.CUTOUT -> "Background"; Panel.OVERLAY -> "Overlay"; Panel.CAPTIONS -> "Captions"
+    Panel.LIBRARY -> "Sounds and music"; Panel.TEMPLATE -> "Save as template"
 }
 
 @Composable
-private fun Chips(content: @Composable () -> Unit) {
+fun Chips(content: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { content() }
 }
 
@@ -143,6 +153,11 @@ private fun CutPanel(model: EditorModel) {
 @Composable
 private fun SpeedPanel(model: EditorModel) {
     val c = model.clip ?: return
+    Chips {
+        Choice("Steady", c.steady) { model.clipEdit { it.copy(curve = emptyList()) } }
+        Choice("Curve", !c.steady) { if (c.steady) model.clipEdit { it.copy(curve = SpeedShape.MOMENT.points) } }
+    }
+    if (!c.steady) { SpeedCurve(model, c); return }
     // The slider is logarithmic, so half and double speed sit the same distance from normal.
     val v = (Math.log(c.speed.toDouble()) / Math.log(2.0)).toFloat()
     LabeledSlider("Speed", v, -2f..3f, "%.2fx".format(c.speed)) { x ->
@@ -156,9 +171,11 @@ private fun SpeedPanel(model: EditorModel) {
 private fun VolumePanel(model: EditorModel) {
     val c = model.clip ?: return
     LabeledSlider("Volume", c.volume, 0f..2f, "${(c.volume * 100).roundToInt()}%") { v -> model.clipEdit("volume") { it.copy(volume = v) } }
+    LabeledSlider("Less noise", c.denoise, 0f..1f, if (c.denoise == 0f) "Off" else "${(c.denoise * 100).roundToInt()}%") { v -> model.clipEdit("denoise") { it.copy(denoise = v) } }
+    Text("Less noise keeps speech and takes out hum, fans and traffic. It weakens music.", Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.bodyMedium, color = Tone.muted)
     Chips {
         Choice("Mute", c.volume == 0f) { model.clipEdit { it.copy(volume = if (it.volume == 0f) 1f else 0f) } }
-        Choice("Use for all clips", false) { model.edit { p -> p.copy(clips = p.clips.map { it.copy(volume = c.volume) }) } }
+        Choice("Use for all clips", false) { model.edit { p -> p.copy(clips = p.clips.map { it.copy(volume = c.volume, denoise = c.denoise) }) } }
     }
 }
 
@@ -255,16 +272,16 @@ private fun CanvasPanel(model: EditorModel) {
 private fun TextPanel(model: EditorModel) {
     val l = model.layer ?: return
     OutlinedTextField(
-        l.text, { t -> model.layerEdit("text") { it.copy(text = t) } }, Modifier.fillMaxWidth(),
+        l.text, { t -> model.layerEdit("text") { if (it.caption) Captions.retext(it, t) else it.copy(text = t) } }, Modifier.fillMaxWidth(),
         placeholder = { Text("Your text") }, maxLines = 4,
     )
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TypeFace.entries.forEach { f -> Choice(f.label, l.face == f) { model.layerEdit { it.copy(face = f) } } }
+        TypeFace.entries.forEach { f -> Choice(f.label, l.face == f) { model.styleEdit { it.copy(face = f) } } }
     }
 }
 
 @Composable
-private fun ColourRow(label: String, value: Long, none: Boolean, onPick: (Long) -> Unit) {
+fun ColourRow(label: String, value: Long, none: Boolean, onPick: (Long) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.width(92.dp), style = MaterialTheme.typography.labelMedium, color = Tone.muted)
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
@@ -292,7 +309,8 @@ fun LayerStyle(l: Layer, onChange: (String?, (Layer) -> Layer) -> Unit) {
 @Composable
 private fun StylePanel(model: EditorModel) {
     val l = model.layer ?: return
-    LayerStyle(l) { key, change -> model.layerEdit(key, change) }
+    if (l.caption) Text("Changes apply to every caption.", style = MaterialTheme.typography.bodyMedium, color = Tone.muted)
+    LayerStyle(l.at(model.positionMs)) { key, change -> model.styleEdit(key, change) }
 }
 
 @Composable
@@ -349,6 +367,7 @@ private fun SoundPanel(model: EditorModel) {
     LabeledSlider("Volume", s.volume, 0f..2f, "${(s.volume * 100).roundToInt()}%") { v -> model.soundEdit("volume") { it.copy(volume = v) } }
     LabeledSlider("Fade in", s.fadeInMs / 1000f, 0f..5f, "%.1fs".format(s.fadeInMs / 1000f)) { v -> model.soundEdit("fade") { it.copy(fadeInMs = (v * 10).roundToInt() * 100L) } }
     LabeledSlider("Fade out", s.fadeOutMs / 1000f, 0f..5f, "%.1fs".format(s.fadeOutMs / 1000f)) { v -> model.soundEdit("fade") { it.copy(fadeOutMs = (v * 10).roundToInt() * 100L) } }
+    if (!s.loop) LabeledSlider("Less noise", s.denoise, 0f..1f, if (s.denoise == 0f) "Off" else "${(s.denoise * 100).roundToInt()}%") { v -> model.soundEdit("denoise") { it.copy(denoise = v) } }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Repeat until the video ends", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = Tone.muted)
         Switch(s.loop, { v -> model.soundEdit { it.copy(loop = v) } })

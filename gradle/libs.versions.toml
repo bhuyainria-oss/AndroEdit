@@ -10,6 +10,7 @@ coroutines = "1.10.2"
 serialization = "1.9.0"
 icons = "1.7.8"
 faces = "16.1.7"
+people = "16.0.0-beta6"
 junit = "4.13.2"
 testRunner = "1.6.2"
 testJunit = "1.2.1"
@@ -32,6 +33,7 @@ media3-effect = { module = "androidx.media3:media3-effect", version.ref = "media
 kotlinx-coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-serialization = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 mlkit-faces = { module = "com.google.mlkit:face-detection", version.ref = "faces" }
+mlkit-people = { module = "com.google.mlkit:segmentation-selfie", version.ref = "people" }
 junit = { module = "junit:junit", version.ref = "junit" }
 test-runner = { module = "androidx.test:runner", version.ref = "testRunner" }
 test-junit = { module = "androidx.test.ext:junit", version.ref = "testJunit" }

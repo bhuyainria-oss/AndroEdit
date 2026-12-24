@@ -73,6 +73,9 @@ object MediaProbe {
                     if (f.containsKey(MediaFormat.KEY_FRAME_RATE)) fps = f.getInteger(MediaFormat.KEY_FRAME_RATE).toFloat()
                 }
             } finally { x.release() }
+            // Counting frames is more reliable than the rate some cameras write.
+            val counted = int(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
+            if (counted > 10) fps = counted * 1000f / ms
             val side = rot % 180 != 0
             return VideoInfo(
                 if (side) h else w, if (side) w else h, rot, ms,
@@ -98,8 +101,16 @@ object MediaProbe {
             )
         } else {
             val v = video(context, uri)
-            Clip(uri = uri.toString(), sourceMs = v.durationMs, width = v.width, height = v.height, hasAudio = v.hasAudio)
+            Clip(uri = uri.toString(), sourceMs = v.durationMs, width = v.width, height = v.height, hasAudio = v.hasAudio, fps = v.frameRate)
         }
+    }
+
+    suspend fun overlay(context: Context, uri: Uri, fromMs: Long, roomMs: Long): com.androedit.model.Layer {
+        val c = clip(context, uri)
+        return com.androedit.model.Layer(
+            kind = com.androedit.model.LayerKind.VIDEO, startMs = fromMs, endMs = fromMs + minOf(roomMs, c.sourceMs), uri = c.uri, sourceMs = c.sourceMs,
+            shape = c.width.toFloat() / c.height, size = 0.45f, x = 0.7f, y = 0.3f, corner = 0.08f, volume = if (c.hasAudio) 1f else 0f, shadow = false,
+        )
     }
 
     suspend fun sound(context: Context, uri: Uri, atMs: Long, voice: Boolean = false): Sound = withContext(Dispatchers.IO) {

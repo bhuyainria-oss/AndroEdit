@@ -40,7 +40,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.androedit.media.Gallery
+import com.androedit.media.MediaVault
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.material3.Switch
 
 @Composable
 fun LibraryScreen(app: AppModel) {
@@ -68,11 +72,26 @@ fun LibraryScreen(app: AppModel) {
     Column(Modifier.fillMaxSize()) {
         TopBar("Saved files", { app.back() })
         val list = files
-        if (list != null && list.isEmpty()) Column(Modifier.fillMaxSize().padding(40.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+        if (list != null && list.isEmpty()) Column(Modifier.fillMaxWidth().padding(40.dp), Arrangement.Center, Alignment.CenterHorizontally) {
             Text("Nothing saved yet", style = MaterialTheme.typography.titleMedium)
             Text("Videos, photos and sounds you export appear here.", Modifier.padding(top = 6.dp), color = Tone.muted)
         }
         LazyColumn(Modifier.fillMaxSize().navigationBarsPadding()) {
+            item {
+                var on by remember { mutableStateOf(MediaVault.enabled(context)) }
+                var bytes by remember { mutableStateOf(0L) }
+                LaunchedEffect(on) { bytes = withContext(Dispatchers.IO) { MediaVault.bytes(context) } }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Protect drafts", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            if (on) "Copies of your clips are kept for drafts, so you can delete the originals. " + (if (bytes > 0) "Using ${fileSize(bytes)}." else "") else "Drafts will break if you delete or move the originals.",
+                            style = MaterialTheme.typography.bodyMedium, color = Tone.muted,
+                        )
+                    }
+                    Switch(on, { v -> on = v; MediaVault.setEnabled(context, v); if (!v) scope.launch { withContext(Dispatchers.IO) { MediaVault.clear(context) }; bytes = 0 } })
+                }
+            }
             items(list.orEmpty(), key = { it.uri.toString() }) { f ->
                 Row(Modifier.fillMaxWidth().clickable { open = f }.padding(start = 20.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     if (f.kind == Gallery.Kind.AUDIO) Box(Modifier.size(60.dp), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.MusicNote, null, tint = Tone.sound) }

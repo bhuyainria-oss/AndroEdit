@@ -1,0 +1,106 @@
+[
+ {
+  "id": "whoosh",
+  "name": "Whoosh",
+  "ms": 910
+ },
+ {
+  "id": "swish",
+  "name": "Swish",
+  "ms": 280
+ },
+ {
+  "id": "swoop",
+  "name": "Swoop down",
+  "ms": 1060
+ },
+ {
+  "id": "pop",
+  "name": "Pop",
+  "ms": 90
+ },
+ {
+  "id": "click",
+  "name": "Click",
+  "ms": 30
+ },
+ {
+  "id": "shutter",
+  "name": "Camera shutter",
+  "ms": 200
+ },
+ {
+  "id": "ding",
+  "name": "Ding",
+  "ms": 1880
+ },
+ {
+  "id": "success",
+  "name": "Success",
+  "ms": 1660
+ },
+ {
+  "id": "wrong",
+  "name": "Wrong",
+  "ms": 420
+ },
+ {
+  "id": "boom",
+  "name": "Boom",
+  "ms": 2440
+ },
+ {
+  "id": "hit",
+  "name": "Hit",
+  "ms": 500
+ },
+ {
+  "id": "riser",
+  "name": "Riser",
+  "ms": 2400
+ },
+ {
+  "id": "glitch",
+  "name": "Glitch",
+  "ms": 450
+ },
+ {
+  "id": "typing",
+  "name": "Typing",
+  "ms": 1100
+ },
+ {
+  "id": "spring",
+  "name": "Boing",
+  "ms": 620
+ },
+ {
+  "id": "sparkle",
+  "name": "Sparkle",
+  "ms": 2020
+ },
+ {
+  "id": "night_drive",
+  "name": "Night drive",
+  "ms": 16000,
+  "bpm": 120
+ },
+ {
+  "id": "slow_sunday",
+  "name": "Slow Sunday",
+  "ms": 12000,
+  "bpm": 80
+ },
+ {
+  "id": "street_light",
+  "name": "Street light",
+  "ms": 13714,
+  "bpm": 140
+ },
+ {
+  "id": "open_sky",
+  "name": "Open sky",
+  "ms": 20000,
+  "bpm": 96
+ }
+]

@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.androedit.media.MediaProbe
 import com.androedit.model.Project
+import com.androedit.model.Template
 import androidx.compose.ui.platform.LocalContext
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -69,6 +70,7 @@ fun HomeScreen(app: AppModel) {
     var panel by remember { mutableStateOf<Panel?>(null) }
     var task by remember { mutableStateOf(Task.TRIM) }
     var deleting by remember { mutableStateOf<Project?>(null) }
+    var dropping by remember { mutableStateOf<Template?>(null) }
 
     val pickMany = rememberPicker(30, PickVisualMedia.ImageAndVideo) { app.newProject(it) }
     val pickPhotos = rememberPicker(30, PickVisualMedia.ImageOnly) { app.newProject(it) }
@@ -100,6 +102,12 @@ fun HomeScreen(app: AppModel) {
             Spacer(Modifier.height(18.dp))
         }
 
+        Heading("Templates")
+        LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(app.templates, key = { it.id }) { t -> TemplateCard(t, { app.open(Screen.UseTemplate(t)) }) { if (t.mine) dropping = t } }
+        }
+        Spacer(Modifier.height(18.dp))
+
         fun edit(p: Panel) { panel = p; pickForPanel() }
         fun convert(t: Task) { task = t; pickForTask() }
 
@@ -127,6 +135,9 @@ fun HomeScreen(app: AppModel) {
 
     deleting?.let { p ->
         ConfirmDialog("Delete ${p.name}?", "This removes the draft. Your original files and exported videos stay where they are.", "Delete draft", { deleting = null }) { app.deleteDraft(p) }
+    }
+    dropping?.let { t ->
+        ConfirmDialog("Delete ${t.name}?", "Videos you already made with this template stay as they are.", "Delete template", { dropping = null }) { app.deleteTemplate(t) }
     }
 }
 

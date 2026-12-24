@@ -66,6 +66,7 @@ fun AndroEditApp(app: AppModel) = AndroEditTheme {
                     is Screen.Convert -> ConvertScreen(app, top)
                     is Screen.Collage -> CollageScreen(app, top)
                     is Screen.Photo -> PhotoScreen(app, top)
+                    is Screen.UseTemplate -> TemplateScreen(app, top.template)
                     is Screen.Library -> LibraryScreen(app)
                     is Screen.Editor -> Unit
                 }

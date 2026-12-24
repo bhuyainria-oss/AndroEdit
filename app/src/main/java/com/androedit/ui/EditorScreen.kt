@@ -30,12 +30,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Autorenew
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Opacity
+import androidx.compose.material.icons.rounded.PictureInPicture
+import androidx.compose.material.icons.rounded.Portrait
+import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.BlurOn
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Crop
@@ -86,12 +93,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -142,6 +152,8 @@ fun EditorScreen(app: AppModel, screen: Screen.Editor) {
         com.androedit.media.MediaProbe.keepAccess(context, u[0])
         model.addLayer { a, b -> Layer(kind = LayerKind.IMAGE, startMs = a, endMs = b, uri = u[0].toString(), size = 0.35f, shadow = false) }
     }
+    val addOverlay = rememberPicker(1, ActivityResultContracts.PickVisualMedia.VideoOnly) { model.addOverlay(it[0]) }
+    val swap = rememberPicker(1, ActivityResultContracts.PickVisualMedia.ImageAndVideo) { u -> model.clip?.let { model.swapClip(it.id, u[0]) } }
     val addSound = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) model.addSound(it) }
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (it) model.panel = Panel.VOICE else model.message = "Voice-over needs the microphone permission."
@@ -150,8 +162,6 @@ fun EditorScreen(app: AppModel, screen: Screen.Editor) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().navigationBarsPadding()) {
             TopBar(model.project.name, { app.back() }) {
-                IconButton(model::undo, enabled = model.canUndo) { Icon(Icons.Rounded.Undo, "Undo") }
-                IconButton(model::redo, enabled = model.canRedo) { Icon(Icons.Rounded.Redo, "Redo") }
                 Button({ model.pause(); exporting = true }, Modifier.padding(horizontal = 8.dp)) { Text("Export") }
             }
             if (model.panel == Panel.CROP && model.clip != null) {
@@ -160,13 +170,16 @@ fun EditorScreen(app: AppModel, screen: Screen.Editor) {
                 Preview(model, Modifier.weight(1f).fillMaxWidth())
                 Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(clock(model.positionMs, tenths = true), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium.tabular)
+                    IconButton(model::undo, enabled = model.canUndo) { Icon(Icons.Rounded.Undo, "Undo") }
                     IconButton(model::toggle) { Icon(if (model.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (model.playing) "Pause" else "Play", Modifier.size(30.dp)) }
+                    IconButton(model::redo, enabled = model.canRedo) { Icon(Icons.Rounded.Redo, "Redo") }
+                    KeyButton(model.keyHere, model::toggleKey)
                     Text(clock(model.project.durationMs, tenths = true), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium.tabular, color = Tone.muted, textAlign = TextAlign.End)
                 }
                 Timeline(model, addClips, Modifier.fillMaxWidth().height(if (model.panel == null) 176.dp else 92.dp))
                 val panel = model.panel
-                if (panel != null) PanelHost(model, panel)
-                else Tools(app, model, addClips, addPicture, { addSound.launch(arrayOf("audio/*")) }) {
+                if (panel != null) PanelHost(app, model, panel)
+                else Tools(app, model, addClips, addPicture, addOverlay, swap, { addSound.launch(arrayOf("audio/*")) }) {
                     if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) model.panel = Panel.VOICE
                     else askMic.launch(Manifest.permission.RECORD_AUDIO)
                 }
@@ -181,6 +194,24 @@ fun EditorScreen(app: AppModel, screen: Screen.Editor) {
         app.start("Exporting ${project.name}") { progress ->
             val file = Exporter.project(context.applicationContext, project, options, progress)
             Finished(Gallery.save(context.applicationContext, file, Gallery.Kind.VIDEO), Gallery.Kind.VIDEO)
+        }
+    }
+}
+
+/** Adds a keyframe at the playhead, or removes the one that is there. */
+@Composable
+private fun KeyButton(here: Boolean?, onClick: () -> Unit) {
+    IconButton(onClick, enabled = here != null) {
+        Canvas(Modifier.size(24.dp).semantics { contentDescription = if (here == true) "Remove keyframe" else "Add keyframe" }) {
+            val colour = if (here == null) Tone.muted.copy(alpha = 0.45f) else if (here) Tone.pencil else Tone.paper
+            val r = 9.dp.toPx()
+            val c = center
+            val shape = Path().apply { moveTo(c.x, c.y - r); lineTo(c.x + r, c.y); lineTo(c.x, c.y + r); lineTo(c.x - r, c.y); close() }
+            if (here == true) drawPath(shape, colour) else drawPath(shape, colour, style = Stroke(1.8.dp.toPx()))
+            val arm = 3.5.dp.toPx()
+            val mark = if (here == true) Tone.onPencil else colour
+            drawLine(mark, Offset(c.x - arm, c.y), Offset(c.x + arm, c.y), 1.6.dp.toPx())
+            if (here != true) drawLine(mark, Offset(c.x, c.y - arm), Offset(c.x, c.y + arm), 1.6.dp.toPx())
         }
     }
 }
@@ -200,12 +231,13 @@ private fun Preview(model: EditorModel, modifier: Modifier) {
 }
 
 /** True when [p], a fraction of the canvas, falls on the layer. */
-private fun hit(model: EditorModel, l: Layer, p: Offset, aspect: Float): Boolean {
+private fun hit(model: EditorModel, raw: Layer, p: Offset, aspect: Float): Boolean {
+    val l = raw.at(model.positionMs)
     if (l.kind == LayerKind.COVER) {
         val k = l.coverAt(model.positionMs)
         return abs(p.x - k.x) < max(0.05f, k.w / 2) && abs(p.y - k.y) < max(0.05f, k.h / 2)
     }
-    val (hw, hh) = model.painter.halfExtent(l)
+    val (hw, hh) = model.painter.halfExtent(l)  // of the layer as it is now, keyframes included
     val dx = p.x - l.x
     val dy = (p.y - l.y) / aspect
     val a = Math.toRadians(-l.rotation.toDouble())
@@ -223,32 +255,21 @@ private fun LayerStage(model: EditorModel, modifier: Modifier) {
                 detectTapGestures { o ->
                     val p = Offset(o.x / size.width, o.y / size.height)
                     val found = project.layers.lastOrNull { it.visibleAt(model.positionMs) && hit(model, it, p, project.aspect) }
+                    if (found == null && model.panel == Panel.ZOOM) return@detectTapGestures
                     model.pick = found?.let { Pick.OfLayer(it.id) }
                     if (found == null) model.panel = null
                 }
             }
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, zoom, turn ->
-                    val l = model.layer ?: return@detectTransformGestures
-                    val dx = pan.x / size.width
-                    val dy = pan.y / size.height
-                    model.layerEdit("place") {
-                        if (it.kind == LayerKind.COVER) it.copy(
-                            x = (it.x + dx).coerceIn(0f, 1f), y = (it.y + dy).coerceIn(0f, 1f),
-                            coverW = (it.coverW * zoom).coerceIn(0.03f, 1.5f), coverH = (it.coverH * zoom).coerceIn(0.03f, 1.5f),
-                            // Moving a face cover shifts its whole path.
-                            keys = it.keys.map { k -> k.copy(x = k.x + dx, y = k.y + dy, w = k.w * zoom, h = k.h * zoom) },
-                        ) else it.copy(
-                            x = (it.x + dx).coerceIn(-0.1f, 1.1f), y = (it.y + dy).coerceIn(-0.1f, 1.1f),
-                            size = (it.size * zoom).coerceIn(0.02f, 2f), rotation = l.rotation + turn,
-                        )
-                    }
+                    model.nudge(pan.x / size.width, pan.y / size.height, zoom, turn)
                 }
             },
     ) {
         val ms = model.positionMs
+        model.redraw  // reading it redraws the canvas once a prepared picture arrives
         drawIntoCanvas { model.painter.draw(it.nativeCanvas, size.width, size.height, project.layers, ms, animate = model.playing) }
-        val l = model.layer
+        val l = model.layer?.at(ms)
         if (l != null && l.visibleAt(ms) && !model.playing) {
             val line = Stroke(1.5.dp.toPx())
             if (l.kind == LayerKind.COVER) {
@@ -268,7 +289,7 @@ private fun LayerStage(model: EditorModel, modifier: Modifier) {
 }
 
 @Composable
-private fun Tools(app: AppModel, model: EditorModel, addClips: () -> Unit, addPicture: () -> Unit, addSound: () -> Unit, record: () -> Unit) {
+private fun Tools(app: AppModel, model: EditorModel, addClips: () -> Unit, addPicture: () -> Unit, addOverlay: () -> Unit, swap: () -> Unit, addSound: () -> Unit, record: () -> Unit) {
     val context = LocalContext.current.applicationContext
     Row(Modifier.fillMaxWidth().background(Tone.bench).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 4.dp)) {
         val clip = model.clip
@@ -277,12 +298,16 @@ private fun Tools(app: AppModel, model: EditorModel, addClips: () -> Unit, addPi
             clip != null -> {
                 val open = { p: Panel -> model.pause(); model.panel = p }
                 val index = model.project.clips.indexOfFirst { it.id == clip.id }
+                if (clip.uri in model.missing) ToolButton(Icons.Rounded.Autorenew, "Find file", tint = Tone.pencil, onClick = swap)
                 ToolButton(Icons.Rounded.VerticalSplit, "Split") { model.split() }
                 ToolButton(Icons.Rounded.ContentCut, "Cut out") { open(Panel.CUT) }
                 if (!clip.isImage) {
                     ToolButton(Icons.Rounded.Speed, "Speed") { open(Panel.SPEED) }
                     ToolButton(Icons.AutoMirrored.Rounded.VolumeUp, "Volume", enabled = clip.hasAudio) { open(Panel.VOLUME) }
                 }
+                ToolButton(Icons.Rounded.AcUnit, "Freeze") { model.freeze() }
+                ToolButton(Icons.Rounded.ZoomIn, "Zoom") { open(Panel.ZOOM) }
+                ToolButton(Icons.Rounded.Portrait, "Background") { open(Panel.CUTOUT) }
                 ToolButton(Icons.Rounded.Crop, "Crop") { open(Panel.CROP) }
                 ToolButton(Icons.AutoMirrored.Rounded.RotateRight, "Turn") { open(Panel.TURN) }
                 ToolButton(Icons.Rounded.Palette, "Looks") { open(Panel.LOOKS) }
@@ -300,15 +325,14 @@ private fun Tools(app: AppModel, model: EditorModel, addClips: () -> Unit, addPi
                         }
                     }
                     ToolButton(Icons.Rounded.Filter, "Save frame") {
-                        val ms = clip.startMs + ((model.positionMs - model.project.clipStart(index)).coerceIn(0, clip.durationMs - 1) * clip.speed).toLong()
+                        val ms = clip.sourceAt((model.positionMs - model.project.clipStart(index)).coerceIn(0, clip.durationMs - 1))
                         app.start("Saving the frame") {
                             val b = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.androedit.media.MediaProbe.frame(context, Uri.parse(clip.uri), ms) } ?: error("That frame couldn't be read.")
                             Finished(QuickTools.saveBitmap(context, b, "Frame"), Gallery.Kind.IMAGE)
                         }
                     }
                 }
-                ToolButton(Icons.Rounded.ChevronLeft, "Earlier", enabled = index > 0) { model.move(-1) }
-                ToolButton(Icons.Rounded.ChevronRight, "Later", enabled = index < model.project.clips.lastIndex) { model.move(1) }
+                ToolButton(Icons.Rounded.Autorenew, "Replace", onClick = swap)
                 ToolButton(Icons.Rounded.ContentCopy, "Duplicate") { model.duplicate() }
                 ToolButton(Icons.Rounded.Delete, "Delete", tint = Tone.alert) { model.delete() }
             }
@@ -320,10 +344,18 @@ private fun Tools(app: AppModel, model: EditorModel, addClips: () -> Unit, addPi
                     }
                     LayerKind.STICKER -> ToolButton(Icons.Rounded.EmojiEmotions, "Change") { model.panel = Panel.STICKER }
                     LayerKind.COVER -> ToolButton(Icons.Rounded.BlurOn, "Style") { model.panel = Panel.COVER }
-                    LayerKind.IMAGE -> ToolButton(Icons.Rounded.Palette, "Opacity") { model.panel = Panel.STYLE }
+                    LayerKind.IMAGE -> {
+                        ToolButton(Icons.Rounded.Opacity, "Opacity") { model.panel = Panel.STYLE }
+                        ToolButton(Icons.Rounded.Portrait, "Background") { model.panel = Panel.CUTOUT }
+                    }
+                    LayerKind.VIDEO -> {
+                        ToolButton(Icons.Rounded.Tune, "Options") { model.panel = Panel.OVERLAY }
+                        ToolButton(Icons.Rounded.Portrait, "Background") { model.pause(); model.panel = Panel.CUTOUT }
+                    }
                 }
-                if (layer.kind != LayerKind.COVER) ToolButton(Icons.Rounded.Animation, "Motion") { model.panel = Panel.MOTION }
-                ToolButton(Icons.Rounded.SwapHoriz, "Full length") { model.layerEdit { it.copy(startMs = 0, endMs = model.project.durationMs) } }
+                if (layer.caption) ToolButton(Icons.Rounded.ClosedCaption, "Captions") { model.panel = Panel.CAPTIONS }
+                else if (layer.kind != LayerKind.COVER && layer.kind != LayerKind.VIDEO) ToolButton(Icons.Rounded.Animation, "Motion") { model.panel = Panel.MOTION }
+                if (!layer.caption && layer.kind != LayerKind.VIDEO) ToolButton(Icons.Rounded.SwapHoriz, "Full length") { model.layerEdit { it.copy(startMs = 0, endMs = model.project.durationMs) } }
                 ToolButton(Icons.Rounded.ContentCopy, "Duplicate") { model.duplicate() }
                 ToolButton(Icons.Rounded.Delete, "Delete", tint = Tone.alert) { model.delete() }
             }
@@ -336,11 +368,14 @@ private fun Tools(app: AppModel, model: EditorModel, addClips: () -> Unit, addPi
                 ToolButton(Icons.Rounded.Add, "Add clip", onClick = addClips)
                 ToolButton(Icons.Rounded.VerticalSplit, "Split") { model.split() }
                 ToolButton(Icons.Rounded.MusicNote, "Music", onClick = addSound)
+                ToolButton(Icons.Rounded.LibraryMusic, "Sounds") { model.pause(); model.panel = Panel.LIBRARY }
                 ToolButton(Icons.Rounded.Mic, "Voice", onClick = record)
                 ToolButton(Icons.Rounded.TextFields, "Text") {
                     model.addLayer { a, b -> Layer(kind = LayerKind.TEXT, startMs = a, endMs = b, text = "Your text") }
                     model.panel = Panel.TEXT
                 }
+                ToolButton(Icons.Rounded.ClosedCaption, "Captions") { model.pause(); model.panel = Panel.CAPTIONS }
+                ToolButton(Icons.Rounded.PictureInPicture, "Overlay", onClick = addOverlay)
                 ToolButton(Icons.Rounded.EmojiEmotions, "Sticker") { model.panel = Panel.STICKER }
                 ToolButton(Icons.Rounded.Image, "Picture", onClick = addPicture)
                 ToolButton(Icons.Rounded.BlurOn, "Cover") {
@@ -361,6 +396,7 @@ private fun Tools(app: AppModel, model: EditorModel, addClips: () -> Unit, addPi
                     }
                 }
                 ToolButton(Icons.Rounded.AspectRatio, "Canvas") { model.panel = Panel.CANVAS }
+                ToolButton(Icons.Rounded.BookmarkAdd, "Template") { model.panel = Panel.TEMPLATE }
             }
         }
     }
@@ -380,12 +416,19 @@ private fun ExportSheet(project: Project, onClose: () -> Unit, onExport: (Export
     var side by remember { mutableStateOf(1080) }
     var quality by remember { mutableStateOf(Quality.BALANCED) }
     var hevc by remember { mutableStateOf(false) }
+    var fps by remember { mutableStateOf(0) }
     ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Tone.bench) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Export", style = MaterialTheme.typography.headlineSmall)
             Text("Size", style = MaterialTheme.typography.titleSmall)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(480 to "480p", 720 to "720p", 1080 to "1080p", 1440 to "2K", 2160 to "4K").forEach { (v, l) -> Choice(l, side == v) { side = v } }
+            }
+            Text("Frames per second", style = MaterialTheme.typography.titleSmall)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Choice("Same as clips (${project.fps})", fps == 0) { fps = 0 }
+                // More frames than were filmed would only repeat them.
+                listOf(24, 30, 60).filter { it < project.fps }.forEach { v -> Choice("$v", fps == v) { fps = v } }
             }
             Text("Quality", style = MaterialTheme.typography.titleSmall)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -398,9 +441,9 @@ private fun ExportSheet(project: Project, onClose: () -> Unit, onExport: (Export
                 }
                 Switch(hevc, { hevc = it })
             }
-            val options = ExportOptions(side, quality, hevc)
+            val options = ExportOptions(side, quality, hevc, fps)
             val (w, h) = project.canvasSize(side)
-            val bytes = (Exporter.bitrate(w, h, 30f, options) + 128_000L) / 8 * project.durationMs / 1000
+            val bytes = (Exporter.bitrate(w, h, (if (fps == 0) project.fps else fps).toFloat(), options) + 128_000L) / 8 * project.durationMs / 1000
             Text("$w × $h, about ${fileSize(bytes)}", style = MaterialTheme.typography.bodyMedium.tabular, color = Tone.muted)
             Button({ onExport(options) }, Modifier.fillMaxWidth().height(52.dp)) { Text("Export video") }
         }
