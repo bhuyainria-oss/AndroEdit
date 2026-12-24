@@ -296,9 +296,10 @@ class StudioTest {
 
         val later = colours()
         say("preview colours later $later")
+        val map = shot("s1_later")
+        for (r in 0 until 40) say("map %02d ".format(r) + (0 until 40).map { i -> name(map.getPixel(map.width * (i + 1) / 42, map.height * (r + 6) / 100)).let { if (it.length > 5) '?' else if (it == "black") '.' else it[0] } }.joinToString(""))
         // Press and hold the first clip, then carry it past the second.
-        val plus = ui.onNode(hasContentDescription("Add a clip")).fetchSemanticsNode().boundsInRoot
-        val y = plus.center.y
+        val y = ui.onNode(hasContentDescription("Transition: None")).fetchSemanticsNode().boundsInRoot.center.y
         ui.onRoot().performTouchInput {
             down(Offset(centerX + 60f, y))
             advanceEventTime(900)
@@ -308,7 +309,7 @@ class StudioTest {
         }
         ui.waitForIdle()
         shot("s8_reordered")
-        say("after the drag, on screen: ${ui.onAllNodes(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Text)).fetchSemanticsNodes().map { it.config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString("") }}, row at $y, plus at $plus")
+        say("after the drag, on screen: ${ui.onAllNodes(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Text)).fetchSemanticsNodes().map { it.config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString("") }}, row at $y")
 
         // The moved clip is still chosen, so its tools are on screen.
         tap("Speed"); tap("Curve"); shot("s9_curve")
