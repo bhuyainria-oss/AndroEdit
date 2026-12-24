@@ -257,9 +257,9 @@ class StudioTest {
 
     @Test fun editorTools() {
         val app = ViewModelProvider(ui.activity)[AppModel::class.java]
-        val a = MediaProbe.clip(context, video("ea.mp4", 90) { _, _, _ -> blue })
-        val b = MediaProbe.clip(context, video("eb.mp4", 90) { _, _, _ -> green })
-        val top = MediaProbe.overlay(context, video("et.mp4", 90) { _, _, _ -> white }, 0, 3_000).copy(x = 0.5f, y = 0.5f, size = 0.5f)
+        val a = runBlocking { MediaProbe.clip(context, video("ea.mp4", 90) { _, _, _ -> blue }) }
+        val b = runBlocking { MediaProbe.clip(context, video("eb.mp4", 90) { _, _, _ -> green }) }
+        val top = runBlocking { MediaProbe.overlay(context, video("et.mp4", 90) { _, _, _ -> white }, 0, 3_000) }.copy(x = 0.5f, y = 0.5f, size = 0.5f)
         val line = Captions.styled(Layer(kind = LayerKind.TEXT, startMs = 0, endMs = 2_000, text = "hello there", caption = true, words = listOf(Word("hello", 0, 800), Word("there", 800, 1_600)), y = 0.85f), CaptionStyle.KARAOKE)
         val p = Project(name = "Tools", clips = listOf(a, b), layers = listOf(top, line), sounds = listOf(Sound(uri = Template.BUILT_IN + "whoosh", name = "Whoosh", sourceMs = 700, atMs = 500)))
         ui.runOnUiThread { app.open(Screen.Editor(p)) }

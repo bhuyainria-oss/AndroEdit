@@ -27,6 +27,8 @@ jobs:
         run: |
           set -o pipefail
           ./gradlew assembleDebug assembleRelease testDebugUnitTest --stacktrace 2>&1 | tee build.log
+          f=app/build/outputs/apk/release/app-release.apk
+          echo "::notice title=Release APK::$(stat -c %s $f) bytes. $(unzip -l $f | grep -E 'lib/arm64' | awk '{print $4":"$1}' | xargs)"
       - name: Summarise errors
         if: failure()
         run: |

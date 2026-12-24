@@ -3,7 +3,13 @@
 APP=com.androedit
 OUT=app/build/outputs/androidTest-results
 mkdir -p shots "$OUT"
-./gradlew installDebug installDebugAndroidTest || exit 1
+# The emulator needs only its own kind of native code.
+if ! ./gradlew installDebug installDebugAndroidTest -Pandroid.injected.build.abi=x86_64 > install.log 2>&1; then
+  detail=$(grep -E '^e: |error:|What went wrong|INSTALL_|Exception' -A2 install.log | head -40 | cut -c1-300)
+  detail=${detail//'%'/'%25'}; detail=${detail//$'\n'/'%0A'}
+  echo "::error title=install::$detail"
+  exit 1
+fi
 adb shell pm grant $APP android.permission.POST_NOTIFICATIONS || true
 failed=0
 : > logcat.txt
@@ -35,7 +41,7 @@ for full in StudioTest#{editorTools,overlayFollowsItsKeyframes,greenScreenDisapp
 done
 adb pull /sdcard/Android/data/$APP/files/shots . || true
 # The release build is shrunk, which can break things the debug build doesn't show: open it on a real video.
-./gradlew assembleRelease || exit 1
+./gradlew assembleRelease -Pandroid.injected.build.abi=x86_64 || exit 1
 adb uninstall $APP >/dev/null
 adb install app/build/outputs/apk/release/app-release.apk || failed=1
 id=$(adb shell content query --uri content://media/external/video/media --projection _id | grep -oE '_id=[0-9]+' | tail -1 | cut -d= -f2)
