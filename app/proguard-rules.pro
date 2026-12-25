@@ -1,1 +1,2 @@
 -keepclasseswithmembernames class * { native <methods>; }
+-keep interface com.androedit.media.CaptionProgress { *; }
