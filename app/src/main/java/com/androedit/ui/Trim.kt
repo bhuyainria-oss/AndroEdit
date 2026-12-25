@@ -271,9 +271,11 @@ fun TimeField(label: String, value: Long, modifier: Modifier = Modifier, onChang
     @Composable
     fun part(name: String, v: TextFieldValue, width: Int, action: ImeAction, onFocus: (Boolean) -> Unit, on: (TextFieldValue) -> Unit) = BasicTextField(
         v, { n -> if (n.text.length <= 6 && n.text.all { it.isDigit() || it == '.' || it == ',' }) { val typed = n.text != v.text; on(n); if (typed) send() } },
-        Modifier.width(width.dp).semantics { contentDescription = name }.onFocusChanged { onFocus(it.isFocused) },
+        Modifier.width(width.dp).height(48.dp).semantics { contentDescription = name }.onFocusChanged { onFocus(it.isFocused) },
         textStyle = style, singleLine = true, cursorBrush = SolidColor(Tone.pencil),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = action), keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+        // The whole height can be tapped, not just the digits.
+        decorationBox = { inner -> Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) { inner() } },
     )
     Column(modifier) {
         Text(label, Modifier.padding(start = 4.dp, bottom = 4.dp), style = MaterialTheme.typography.labelMedium, color = Tone.muted)
@@ -282,7 +284,7 @@ fun TimeField(label: String, value: Long, modifier: Modifier = Modifier, onChang
                 .border(1.5.dp, if (inMinutes || inSeconds) Tone.pencil else Tone.raised, RoundedCornerShape(14.dp)),
             Arrangement.Center, Alignment.CenterVertically,
         ) {
-            part("$label minutes", m, 40, ImeAction.Next, { inMinutes = it }) { m = it }
+            part("$label minutes", m, 48, ImeAction.Next, { inMinutes = it }) { m = it }
             Text(":", style = style)
             part("$label seconds", s, 74, ImeAction.Done, { inSeconds = it }) { s = it }
         }

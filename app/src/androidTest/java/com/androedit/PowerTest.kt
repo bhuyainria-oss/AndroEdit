@@ -474,7 +474,7 @@ class PowerTest {
         type("From seconds", "1.5"); type("To seconds", "2,75"); shot("r13_typed")
         tap("Done"); tap("Back to all tools")
         tap("Night drive"); tap("Duration"); type("From seconds", "1"); type("To seconds", "3"); shot("r14_sound"); tap("Done")
-        tap("Export"); Thread.sleep(1_500); shot("r15_export")
+        tap("Export"); ui.waitUntil(30_000) { ui.onAllNodesWithText("Rebuilt at very high quality").fetchSemanticsNodes().isNotEmpty() }; shot("r15_export")
         ui.onAllNodesWithText("Rebuilt at very high quality").onFirst().assertExists()
         ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
         ui.runOnUiThread { app.back() }

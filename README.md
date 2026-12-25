@@ -29,6 +29,10 @@ Needs Android 10 or later. Written in Kotlin with Jetpack Compose, Media3 and a 
 
 **Clean up:** paint roughly over a logo, text or object and it is removed. Up to six marks at once, each with its own time range, a preview of any frame, and a mode for objects that move. Works on photos too.
 
+**Original quality:** exports match the originals' size, frame rate and quality unless you choose otherwise. A project that is only cuts and joins of matching videos is copied instead of rebuilt.
+
+**Trimming:** keep a part or cut one out, with zoom, typed times and wheels that move by single frames. The same screen works in Quick trim and on clips in a project.
+
 **Quick jobs:** trim without re-encoding, compress, reverse, video to GIF, save the sound (M4A), grab a frame.
 
 **Photos:** collages of up to 12, slideshows, photo editor with the same colour and text tools as the video editor.
@@ -47,6 +51,12 @@ Measured on a real dance clip with a mark in the middle, over the dancer: 13.8 d
 
 Only use it on videos you made or have permission to edit. Removing someone else's watermark or credit can break copyright law.
 
+## How cutting without loss works
+
+Most pictures in a video only store what changed since an earlier one, so a copy can only begin at a complete picture. `media/Splice.kt` copies everything it can and re-encodes only the pictures between a cut and the next complete one, in the same format and at a high rate. The emulator tests compare the result with the original, picture by picture.
+
+Videos are joined this way when they have the same format, size, frame rate and sound format. Otherwise the project is rendered at the size of the largest one. H.264 and HEVC with AAC sound can be copied. A 10-bit or HDR video can only be copied when the cut is on a complete picture.
+
 ## Build
 
 Open the folder in Android Studio, or run:
@@ -57,7 +67,7 @@ Open the folder in Android Studio, or run:
 
 Every push to `main` is built and tested by GitHub Actions. The APK is attached to each run as `AndroEdit-apk`.
 
-The release build is signed with the debug key so that it installs straight away. Use your own key before publishing it.
+The release build is signed with the permanent key from the repository secret `SIGNING_KEY`, which holds `password:` followed by the key file (PKCS12, alias `androedit`) in base64. Without that secret, builds get a temporary key and can't update an installed app.
 
 ## Known limits
 

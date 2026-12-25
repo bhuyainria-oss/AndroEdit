@@ -163,7 +163,7 @@ object Splice {
         try {
             for (p in plan.pieces) {
                 if (p.headUs > 0) encode(context, p, p.startUs, min(p.copyUs, p.endUs), Exporter.tempFile(context, "mp4").also { heads[p] = it }) { onProgress((done + 12 * it) / total) }
-                if (p.copyUs < p.endUs && p.tailUs < p.endUs) encode(context, p, p.tailUs, p.endUs, Exporter.tempFile(context, "mp4").also { tails[p] = it }) {}
+                if (p.copyUs < p.endUs && p.tailUs < p.endUs) encode(context, p, p.tailUs, min(p.endUs, p.stopUs), Exporter.tempFile(context, "mp4").also { tails[p] = it }) {}
                 done += 12 * p.rebuiltUs
             }
             join(context, plan, heads, tails, out) { onProgress(((done + it) / total).coerceAtMost(1f)) }
