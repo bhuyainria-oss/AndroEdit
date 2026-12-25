@@ -721,9 +721,9 @@ private fun ExportSheet(project: Project, side: Int, onSide: (Int) -> Unit, onCl
                 Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(Tone.raised).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(if (copied) Icons.Rounded.Verified else Icons.Rounded.HighQuality, null, Modifier.size(24.dp), tint = if (copied) Tone.sound else Tone.pencil)
                     Column(Modifier.padding(start = 12.dp)) {
-                        Text(if (f == null) "Checking your videos" else if (copied) "Copied, with no quality loss" else "Rebuilt at very high quality", style = MaterialTheme.typography.titleSmall)
+                        Text(if (f == null) "Checking your videos" else if (copied) (if (f.plan!!.rebuiltMs * 2 < f.plan.lengthMs) "Original quality kept" else "Mostly rebuilt, at very high quality") else "Rebuilt at very high quality", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            if (f == null) "One moment" else if (copied) "Your project is only cuts, so the original is kept." else if (f.losesHdr) "It has edits or different videos. HDR becomes standard colour." else "It has edits or different videos, so a new video is made.",
+                            if (f == null) "One moment" else if (copied) f.plan!!.summary else if (f.losesHdr) "It has edits or different videos. HDR becomes standard colour." else "It has edits or different videos, so a new video is made.",
                             style = MaterialTheme.typography.bodyMedium, color = Tone.muted,
                         )
                     }

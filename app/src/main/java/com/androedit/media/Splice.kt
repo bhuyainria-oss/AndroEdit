@@ -40,6 +40,12 @@ object Splice {
     class Plan internal constructor(internal val pieces: List<Piece>) {
         val lengthMs get() = pieces.sumOf { it.lengthUs } / 1000
         val rebuiltMs get() = pieces.sumOf { it.rebuiltUs } / 1000
+        /** What was or will be done, in plain words. */
+        val summary get() = when {
+            rebuiltMs < 1 -> "Copied exactly, with no quality loss."
+            rebuiltMs * 2 < lengthMs -> "Copied, except for %.1f seconds at the cuts, rebuilt at very high quality.".format(max(0.1, rebuiltMs / 1000.0))
+            else -> "This video can only be copied from a few places, so %.1f of %.1f seconds are rebuilt at very high quality.".format(rebuiltMs / 1000.0, lengthMs / 1000.0)
+        }
         val bytes get() = pieces.sumOf { it.info.bitrate / 8L * (it.lengthUs / 1000) / 1000 }
     }
 

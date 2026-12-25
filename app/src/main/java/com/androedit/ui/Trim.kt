@@ -82,6 +82,9 @@ import kotlin.math.roundToInt
 
 private const val LEAST = Project.MIN_CLIP_MS
 
+/** With hundredths, so that a step of one frame shows. */
+private fun fine(ms: Long) = "${clock(ms)}.${(ms % 1000 / 10).toString().padStart(2, '0')}"
+
 /** What has been chosen on the trim screen, and which stretch of the video the strip shows. */
 class TrimState(val length: Long, fps: Float, from: Long = 0, to: Long = length) {
     var from by mutableLongStateOf(from)
@@ -142,7 +145,7 @@ fun TrimDesk(uri: String, s: TrimState, play: Playback, actions: @Composable () 
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TimeChip("Start", s.from) { typing = 1 }
-            Text(if (s.takeOut) "Leaves ${clock(s.result, true)}" else clock(s.result, true), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.tabular, textAlign = TextAlign.Center, maxLines = 1)
+            Text(if (s.takeOut) "Leaves ${fine(s.result)}" else fine(s.result), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.tabular, textAlign = TextAlign.Center, maxLines = 1)
             TimeChip("End", s.to) { typing = 2 }
         }
         Column {
@@ -181,9 +184,9 @@ private fun DeskButton(icon: ImageVector, name: String, enabled: Boolean = true,
 @Composable
 private fun TimeChip(name: String, ms: Long, onClick: () -> Unit) = Box(
     Modifier.height(34.dp).widthIn(min = 76.dp).clip(RoundedCornerShape(12.dp)).background(Tone.raised).clickable(onClickLabel = "Type the time", onClick = onClick)
-        .semantics { contentDescription = "$name ${clock(ms, true)}" }.padding(horizontal = 12.dp),
+        .semantics { contentDescription = "$name ${fine(ms)}" }.padding(horizontal = 12.dp),
     contentAlignment = Alignment.Center,
-) { Text(clock(ms, true), style = MaterialTheme.typography.labelMedium.tabular, maxLines = 1) }
+) { Text(fine(ms), style = MaterialTheme.typography.labelMedium.tabular, maxLines = 1) }
 
 /** Where the strip is on the whole video, while it is zoomed in. */
 @Composable
@@ -210,11 +213,6 @@ private fun Wheel(name: String, value: Long, frameMs: Double, range: LongRange, 
     val limits by rememberUpdatedState(range)
     val send by rememberUpdatedState(onChange)
     val haptic = LocalHapticFeedback.current
-    fun frames(n: Int) {
-        val r = limits
-        val next = (now + n * frameMs).roundToInt().toLong().coerceIn(r.first, max(r.first, r.last))
-        if (next != now) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); send(next) }
-    }
     Canvas(
         modifier.height(44.dp).semantics {
             contentDescription = name
@@ -222,12 +220,19 @@ private fun Wheel(name: String, value: Long, frameMs: Double, range: LongRange, 
             setProgress { v -> send(v.toLong().coerceIn(range.first, max(range.first, range.last))); true }
         }.pointerInput(frameMs) {
             val notch = 8.dp.toPx()
-            var rest = 0f
-            detectHorizontalDragGestures(onDragStart = { rest = 0f }) { c, dx ->
+            // Counted from where the drag began: several moves can arrive before the screen has caught up with the first.
+            var began = 0L
+            var way = 0f
+            var last = 0L
+            detectHorizontalDragGestures(onDragStart = { began = now; last = now; way = 0f }) { c, dx ->
                 c.consume()
-                rest += dx
-                val n = (rest / notch).toInt()
-                if (n != 0) { rest -= n * notch; frames(n) }
+                way += dx
+                val r = limits
+                val wanted = (began + (way / notch).toInt() * frameMs).roundToInt().toLong()
+                val next = wanted.coerceIn(r.first, max(r.first, r.last))
+                // Pulling past the end doesn't have to be wound back.
+                if (next != wanted) { began = next; way = 0f }
+                if (next != last) { last = next; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); send(next) }
             }
         },
     ) {

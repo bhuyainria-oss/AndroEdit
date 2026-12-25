@@ -277,7 +277,9 @@ class DeviceTest {
             println("AndroEdit: $name: copied ${done.copied}, ${out.size} of ${wanted.size} frames, $same identical, worst %.1f dB, steps ${steps.min() / 1000} to ${steps.max() / 1000} ms, ${info.durationMs} ms, sound ${info.hasAudio}".format(if (worst == 0.0) 99.0 else 10 * log10(255.0 * 255 / worst)))
             assertTrue("$name was not copied", done.copied)
             assertEquals("$name: frames", wanted.size.toDouble(), out.size.toDouble(), 4.0)
-            assertTrue("$name: only $same of ${out.size} are identical", same > out.size / 3)
+            val rebuilt = com.androedit.media.Splice.plan(context, parts.map { com.androedit.media.Splice.Part(uri, it.first, it.last) }, sound).rebuiltMs
+            println("AndroEdit: $name: $rebuilt ms rebuilt, ${done.note}")
+            assertTrue("$name: $same of ${out.size} are identical though only $rebuilt ms were rebuilt", same >= out.size - rebuilt / 33 - 3)
             assertTrue("$name: worst error $worst", worst < 40)
             assertTrue("$name: uneven steps $steps", steps.min() > 0 && steps.max() < 80_000)
             assertEquals("$name: sound", sound, info.hasAudio)
@@ -290,6 +292,12 @@ class DeviceTest {
         val talk = asset("sound.mp4")
         val length = MediaProbe.video(context, talk).durationMs
         check("with sound", talk, frames(talk), listOf(length / 5..length * 3 / 5, length * 7 / 10..length), true)
+        // Most videos from the web store their pictures out of order. Newer phones record HEVC.
+        val web = asset("bframes.mp4")
+        check("web", web, frames(web), listOf(1_000L..4_000L), true)
+        check("web cut out", web, frames(web), listOf(0L..2_200L, 3_900L..6_000L), true)
+        val hevc = asset("hevc.mp4")
+        check("hevc", hevc, frames(hevc), listOf(0L..1_500L, 2_000L..4_000L), false)
 
         // Different sizes can't be copied. The larger one decides, and the smaller one is not cropped or squeezed.
         val small = File(context.cacheDir, "small.mp4")

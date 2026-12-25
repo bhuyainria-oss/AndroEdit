@@ -96,7 +96,7 @@ object Exporter {
             val out = tempFile(context, "mp4")
             try {
                 Splice.copy(context, f.plan, out, onProgress)
-                return Exported(out, true, "Copied at its original quality.")
+                return Exported(out, true, f.plan.summary)
             } catch (e: CancellationException) { out.delete(); throw e
             } catch (e: Exception) { out.delete(); Log.w("AndroEdit", "Copying failed, so it is rebuilt", e); onProgress(0f) }
         }
