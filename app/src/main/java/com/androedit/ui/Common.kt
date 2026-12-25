@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -215,7 +216,7 @@ fun Swatch(color: Long, selected: Boolean, name: String, onClick: () -> Unit) {
             .border(2.dp, if (selected) Tone.pencil else Tone.line, CircleShape).padding(5.dp).clip(CircleShape)
             .background(if (color == 0L) Color.Transparent else Color(color)).semantics { contentDescription = name },
         contentAlignment = Alignment.Center,
-    ) { if (color == 0L) Text("–", color = Tone.muted) }
+    ) { if (color == 0L) Icon(Icons.Rounded.Close, null, Modifier.size(14.dp), tint = Tone.muted) }
 }
 
 /** Opens Android's photo picker, which needs no storage permission. */
