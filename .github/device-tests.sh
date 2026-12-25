@@ -11,6 +11,9 @@ if ! ./gradlew installDebug installDebugAndroidTest -Pandroid.injected.build.abi
   exit 1
 fi
 adb shell pm grant $APP android.permission.POST_NOTIFICATIONS || true
+# The emulator's own launcher sometimes stops responding, and its dialog would cover the app.
+adb shell settings put global hide_error_dialogs 1
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1
 failed=0
 : > logcat.txt
 [[ "$MESSAGE" == *"[only "* ]] && REPEAT="1 2 3" || REPEAT=1
