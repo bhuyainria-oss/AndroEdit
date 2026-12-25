@@ -301,7 +301,7 @@ class PowerTest {
             val w = minOf(a.right, b.right) - maxOf(a.left, b.left)
             val h = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
             val inside = (w >= a.width - 1 && h >= a.height - 1) || (w >= b.width - 1 && h >= b.height - 1)
-            if (w > 6 * density && h > 6 * density && !inside) over += "${label(buttons[i])} over ${label(buttons[j])}"
+            if (w > 6 * density && h > 6 * density && !inside) (label(buttons[i]) to label(buttons[j])).let { (p, q) -> if (listOf("Add a clip", "Transition: ").none { k -> p.startsWith(k) || q.startsWith(k) }) over += "$p over $q" }  // these float above the timeline on purpose
         }
         if (cut.isNotEmpty() || tiny.isNotEmpty() || over.isNotEmpty()) say("look at $name: cut $cut, tiny $tiny, overlapping ${over.distinct().take(8)}")
     }
@@ -316,7 +316,26 @@ class PowerTest {
         return b.copy(Bitmap.Config.ARGB_8888, false)
     }
 
+    @Volatile private var step = ""
+    @Volatile private var since = 0L
+
+    /** Says where the app is when one step takes far too long, which a timeout alone wouldn't. */
+    private fun watch() = kotlin.concurrent.thread(isDaemon = true) {
+        since = System.currentTimeMillis()
+        var told = ""
+        while (true) {
+            Thread.sleep(1_000)
+            if (System.currentTimeMillis() - since > 25_000 && told != step) {
+                told = step
+                val main = android.os.Looper.getMainLooper().thread
+                say("1 stuck at '$step', main ${main.state}: " + main.stackTrace.take(45).filter { "androedit" in it.className || "compose" in it.className || it === main.stackTrace.firstOrNull() }.take(14).joinToString(" < ") { it.className.substringAfterLast('.') + "." + it.methodName + ":" + it.lineNumber })
+            }
+        }
+    }
+
     private fun tap(text: String) {
+        step = text
+        since = System.currentTimeMillis()
         ui.waitForIdle()
         val byText = ui.onAllNodesWithText(text)
         val node = (if (byText.fetchSemanticsNodes().isNotEmpty()) byText else ui.onAllNodes(hasContentDescription(text))).onFirst()
@@ -325,6 +344,7 @@ class PowerTest {
     }
 
     @Test fun everyPanelOpens() {
+        watch()
         val app = ViewModelProvider(ui.activity)[AppModel::class.java]
         val a = runBlocking { MediaProbe.clip(context, asset("sound.mp4")) }
         val b = runBlocking { MediaProbe.clip(context, asset("face.jpg")) }

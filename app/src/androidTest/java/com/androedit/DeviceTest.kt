@@ -222,7 +222,8 @@ class DeviceTest {
         }
         println("AndroEdit: ${System.currentTimeMillis() - pressed} ms after pressing play, the clock shows $clock")
         assertTrue("playback should move, clock shows $clock", clock != "0:00.0")
-        if (ui.onAllNodes(hasContentDescription("Pause")).fetchSemanticsNodes().isNotEmpty()) ui.onNode(hasContentDescription("Pause")).performClick()
+        // The short video may reach its end at this very moment, and the button with it.
+        runCatching { ui.onNode(hasContentDescription("Pause")).performClick() }
         ui.onNodeWithText("Text").performClick()
         ui.onNodeWithText("Add text").performClick()
         shot("3_text")
