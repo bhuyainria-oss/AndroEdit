@@ -27,7 +27,7 @@ Needs Android 10 or later. Written in Kotlin with Jetpack Compose, Media3 and a 
 | Templates | 14 built in, and any project can be saved as one. |
 | Protect drafts | Private copies of the originals, so a draft still opens after they are deleted. Can be turned off under Files. |
 
-**Clean up:** paint over something and it is removed from the whole video or part of it. Works on photos too.
+**Clean up:** paint roughly over a logo, text or object and it is removed. Up to six marks at once, each with its own time range, a preview of any frame, and a mode for objects that move. Works on photos too.
 
 **Quick jobs:** trim without re-encoding, compress, reverse, video to GIF, save the sound (M4A), grab a frame.
 
@@ -35,14 +35,15 @@ Needs Android 10 or later. Written in Kotlin with Jetpack Compose, Media3 and a 
 
 ## How the clean-up works
 
-`app/src/main/cpp/region_fill.cpp` follows the approach used by professional tools, without a neural network:
+1. **Find the exact shape** (`cpp/mark.cpp`). About 40 frames from all over the clip show which pixels never change with the picture. Only those are replaced, not everything that was painted. The gaps between letters stay as they are.
+2. **See-through marks** are taken off mathematically: their opacity and colour are worked out, and the picture underneath is recovered.
+3. **Fill each frame** with a small picture model (MI-GAN, run by ncnn on the phone). The app hides a visible piece of the picture beside the mark to test whether adding real texture from nearby does better, and uses the winner.
+4. **Prefer real pixels** (`cpp/region_fill.cpp`). Motion is followed through the marked area in both directions. Where another frame clearly shows what was hidden, that is used instead of the fill.
+5. **Blend** in the gradient domain, leaning on the previous frame so that the fill does not shimmer.
 
-1. Track the motion of the picture around the marked area and carry it smoothly through the inside.
-2. Follow each hidden pixel forwards and backwards in time until it comes out from under the mark, and copy the real pixel from there.
-3. Synthesise only what no frame ever shows, once, and move it with the scene so it does not flicker.
-4. Blend everything in the gradient domain, which hides seams and exposure changes.
+"Faster" runs the model on every third frame and carries the result along in between.
 
-So results are best when the camera or the background moves. On a locked-off shot the hidden pixels do not exist anywhere in the file, and the fill is a plausible guess. Painting closely around the mark helps most there.
+Measured on a real dance clip with a mark in the middle, over the dancer: 13.8 dB with version 3.0, 32.5 dB now (higher is closer to the original).
 
 Only use it on videos you made or have permission to edit. Removing someone else's watermark or credit can break copyright law.
 
@@ -65,7 +66,8 @@ The release build is signed with the debug key so that it installs straight away
 - Several overlay videos at once need as many video decoders, which cheaper phones may not have.
 - Reversed clips have no sound.
 - HDR videos are converted to standard range.
-- Clean-up works on marks that stay in one place. It does not follow a moving object.
+- Clean-up invents what no frame shows. Large marks over fast hands, feet or faces can leave traces, and faint see-through marks can leave a slight shadow.
+- Clean-up takes time: with "Best quality", expect several times the length of the video.
 - In transitions that mix two clips, the clip on its way out or in is a still picture for that moment, because Media3 does not play two clips over each other yet.
 - Taking out or keeping the singing only works on stereo music with the voice in the middle, and some always leaks through.
 - Smooth slow motion can smear where things pass in front of each other.
@@ -74,4 +76,4 @@ The release build is signed with the debug key so that it installs straight away
 
 ## Third-party code
 
-RNNoise (BSD 3-clause) is included in `app/src/main/cpp/rnnoise`. whisper.cpp and ggml (MIT) are fetched when building. Their licences ship in the app as `assets/licences.txt`. ML Kit and Media3 come from Google's Maven repository.
+RNNoise (BSD 3-clause) is included in `app/src/main/cpp/rnnoise`, the MI-GAN model (MIT) in `app/src/main/assets/eraser`, and the Figtree typeface (OFL) in `res/font`. ncnn (BSD 3-clause) is fetched when building. whisper.cpp and ggml (MIT) are fetched when building. Their licences ship in the app as `assets/licences.txt`. ML Kit and Media3 come from Google's Maven repository.
