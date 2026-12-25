@@ -21,7 +21,7 @@ Needs Android 10 or later. Written in Kotlin with Jetpack Compose, Media3 and a 
 | Effect and filter layers | Effects with their own place on the timeline. |
 | Captions | whisper.cpp on the phone, with a fast and a more accurate model, 100 languages and translation to English. Word timing, ten styles, `.srt` in and out, `.vtt` in. |
 | Background | Keep people (ML Kit), or remove a plain colour. Replace it with a blur, a colour or a picture. |
-| Sound | RNNoise against noise, a voice changer with 13 voices, less or only singing, beat detection, cutting to the beat. |
+| Sound | RNNoise against noise, a voice changer with 14 voices, less or only singing, beat detection, cutting to the beat. |
 | Text to speech | The voices installed on the phone. |
 | Sounds | 33 effects and 8 music loops, all made for this app. |
 | Templates | 14 built in, and any project can be saved as one. |
