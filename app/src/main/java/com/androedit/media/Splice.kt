@@ -24,16 +24,18 @@ import kotlin.math.min
  *
  * Most pictures in a video only store what changed since the one before, and a copy can only begin at a complete one. When a cut
  * falls in between, the few pictures up to the next complete one are encoded again in the same format, and the rest is copied.
+ * The same goes for the last one to three pictures, when the ones they are built from lie beyond the cut.
  */
 object Splice {
     class Part(val uri: Uri, val fromMs: Long, val toMs: Long)
 
-    /** Times are in microseconds of the source. Pictures from [startUs] to [copyUs] are encoded again, the rest are copied. */
+    /** Times are in microseconds of the source. Pictures from [startUs] to [copyUs] and from [tailUs] to [endUs] are encoded again, the rest are copied. */
     internal class Piece(
-        val uri: Uri, val startUs: Long, val copyUs: Long, val stopUs: Long, val endUs: Long,
+        val uri: Uri, val startUs: Long, val copyUs: Long, val stopUs: Long, val tailUs: Long, val endUs: Long,
         val video: MediaFormat, val audio: MediaFormat?, val info: VideoInfo,
     ) {
-        val rebuiltUs get() = min(copyUs, endUs) - startUs
+        val headUs get() = min(copyUs, endUs) - startUs
+        val rebuiltUs get() = headUs + if (copyUs < endUs) endUs - tailUs else 0
         val lengthUs get() = endUs - startUs
     }
 
@@ -107,30 +109,39 @@ object Splice {
             copy = if (x.sampleTime < 0) Long.MAX_VALUE else x.sampleTime
             from
         }
-        val end: Long
+        var end: Long
+        var tail: Long
         if (copy >= min(to, info.durationMs * 1000)) {
             copy = Long.MAX_VALUE
             end = min(to, info.durationMs * 1000)
+            tail = end
         } else {
             val b = ByteBuffer.allocateDirect(max(1, x.sampleSize.toInt()))
             if (!startsFresh(b, x.readSampleData(b, 0), hevc)) throw IOException("its pictures depend on earlier ones")
             // Pictures are stored in decoding order. The copy ends before the first one that belongs after the cut, so no gap is left.
+            // A few that belong before the cut can still follow it.
             x.seekTo(min(to, info.durationMs * 1000), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             if (x.sampleTime < copy) x.seekTo(copy, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             var last = -1L
             while (x.sampleTime in 0 until to) { last = max(last, x.sampleTime); if (!x.advance()) break }
-            end = if (last < 0) to else last + frame
+            tail = if (last < 0) to else last + frame
+            var after = 0
+            while (x.sampleTime >= 0 && after++ < 24) { if (x.sampleTime < to) last = max(last, x.sampleTime); if (!x.advance()) break }
+            end = max(tail, if (last < 0) to else last + frame)
         }
         if (end - start < frame) throw IOException("the part is too short")
-        if (copy != start) {
+        if (copy != start || tail < end) {
             val profile = f.int(MediaFormat.KEY_PROFILE)
             val deep = info.isHdr || if (hevc) profile > CodecProfileLevel.HEVCProfileMain else profile in listOf(CodecProfileLevel.AVCProfileHigh10, CodecProfileLevel.AVCProfileHigh422, CodecProfileLevel.AVCProfileHigh444)
-            if (deep) throw IOException("the start can't be matched in this colour depth")
-            if (f.int(MediaFormat.KEY_WIDTH) % 2 != 0 || f.int(MediaFormat.KEY_HEIGHT) % 2 != 0) throw IOException("the size is uneven")
+            val uneven = f.int(MediaFormat.KEY_WIDTH) % 2 != 0 || f.int(MediaFormat.KEY_HEIGHT) % 2 != 0
+            if (copy != start && deep) throw IOException("the start can't be matched in this colour depth")
+            if (copy != start && uneven) throw IOException("the size is uneven")
+            // Ending a frame or two early is better than giving up the copy.
+            if (deep || uneven) end = tail
         }
         val audio = if (!sound) null else Track(context, p.uri, "audio/").use { it.format }
         if (audio != null && audio.getString(MediaFormat.KEY_MIME) != MediaFormat.MIMETYPE_AUDIO_AAC) throw IOException("this kind of sound can't be copied")
-        Piece(p.uri, start, copy, to, end, f, audio, info)
+        Piece(p.uri, start, copy, to, tail, end, f, audio, info)
     }
 
     /** Whether a picture stands entirely on its own, and so does everything after it. */
@@ -146,40 +157,40 @@ object Splice {
 
     suspend fun copy(context: Context, plan: Plan, out: File, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
         val heads = HashMap<Piece, File>()
+        val tails = HashMap<Piece, File>()
         val total = plan.pieces.sumOf { it.lengthUs + 12 * it.rebuiltUs }.toFloat()
         var done = 0L
         try {
-            for (p in plan.pieces) if (p.rebuiltUs > 0) {
-                val f = Exporter.tempFile(context, "mp4")
-                heads[p] = f
-                encodeHead(context, p, f) { onProgress((done + 12 * it) / total) }
+            for (p in plan.pieces) {
+                if (p.headUs > 0) encode(context, p, p.startUs, min(p.copyUs, p.endUs), Exporter.tempFile(context, "mp4").also { heads[p] = it }) { onProgress((done + 12 * it) / total) }
+                if (p.copyUs < p.endUs && p.tailUs < p.endUs) encode(context, p, p.tailUs, p.endUs, Exporter.tempFile(context, "mp4").also { tails[p] = it }) {}
                 done += 12 * p.rebuiltUs
             }
-            join(context, plan, heads, out) { onProgress(((done + it) / total).coerceAtMost(1f)) }
+            join(context, plan, heads, tails, out) { onProgress(((done + it) / total).coerceAtMost(1f)) }
             val got = MediaProbe.video(context, Uri.fromFile(out)).durationMs
             if (abs(got - plan.lengthMs) > 400) throw IOException("The copy is $got ms long instead of ${plan.lengthMs}.")
-        } finally { heads.values.forEach { it.delete() } }
+        } finally { (heads.values + tails.values).forEach { it.delete() } }
     }
 
-    private suspend fun encodeHead(context: Context, p: Piece, out: File, onProgress: (Long) -> Unit) {
+    private suspend fun encode(context: Context, p: Piece, fromUs: Long, untilUs: Long, out: File, onProgress: (Long) -> Unit) {
         FrameReader(context, p.uri).use { r ->
-            r.seek(p.startUs)
-            val until = min(p.copyUs, p.endUs)
+            // Half a frame early, so that a rounded time doesn't skip one.
+            r.seek(fromUs - if (fromUs == p.tailUs) (500_000 / p.info.frameRate).toLong() else 0)
             val frame = ByteBuffer.allocateDirect(r.frameBytes)
             var writer: FrameWriter? = null
             try {
                 while (true) {
                     coroutineContext.ensureActive()
                     val t = r.read(frame)
-                    if (t < 0 || t >= until) break
+                    if (t < 0 || t >= untilUs) break
                     val w = writer ?: FrameWriter(
                         context, out, r.width, r.height, 0, max(p.info.bitrate * 2L, Exporter.bitrate(r.width, r.height, p.info.frameRate, ExportOptions(quality = Quality.MAXIMUM)).toLong()).coerceAtMost(120_000_000).toInt(),
                         p.info.frameRate, r.outputFormat, null, mime = p.video.getString(MediaFormat.KEY_MIME)!!,
                     ).also { writer = it }
-                    w.write(frame, t - p.startUs)
-                    onProgress(t - p.startUs)
+                    w.write(frame, max(0, t - fromUs))
+                    onProgress(t - fromUs)
                 }
-                (writer ?: throw IOException("No pictures were found at the start.")).finish()
+                (writer ?: throw IOException("No pictures were found at the cut.")).finish()
             } finally { writer?.close() }
         }
     }
@@ -200,7 +211,7 @@ object Splice {
         }
     }
 
-    private suspend fun join(context: Context, plan: Plan, heads: Map<Piece, File>, out: File, onProgress: (Long) -> Unit) {
+    private suspend fun join(context: Context, plan: Plan, heads: Map<Piece, File>, tails: Map<Piece, File>, out: File, onProgress: (Long) -> Unit) {
         val muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         try {
             val first = plan.pieces[0]
@@ -244,6 +255,7 @@ object Splice {
                         t.x.seekTo(p.copyUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                         pictures(t.x, p.video.setup(), p.copyUs, p.stopUs, 0)
                     }
+                    tails[p]?.let { h -> Track(context, Uri.fromFile(h), "video/").use { t -> pictures(t.x, t.format!!.setup(), 0, Long.MAX_VALUE, p.tailUs) } }
                     soundUpTo(Long.MAX_VALUE)
                 }
                 base += p.lengthUs

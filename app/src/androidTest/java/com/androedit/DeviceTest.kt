@@ -276,7 +276,7 @@ class DeviceTest {
             val info = MediaProbe.video(context, Uri.fromFile(done.file))
             println("AndroEdit: $name: copied ${done.copied}, ${out.size} of ${wanted.size} frames, $same identical, worst %.1f dB, steps ${steps.min() / 1000} to ${steps.max() / 1000} ms, ${info.durationMs} ms, sound ${info.hasAudio}".format(if (worst == 0.0) 99.0 else 10 * log10(255.0 * 255 / worst)))
             assertTrue("$name was not copied", done.copied)
-            assertEquals("$name: frames", wanted.size.toDouble(), out.size.toDouble(), 4.0)
+            assertEquals("$name: frames", wanted.size.toDouble(), out.size.toDouble(), 1.0)
             val rebuilt = com.androedit.media.Splice.plan(context, parts.map { com.androedit.media.Splice.Part(uri, it.first, it.last) }, sound).rebuiltMs
             println("AndroEdit: $name: $rebuilt ms rebuilt, ${done.note}")
             assertTrue("$name: $same of ${out.size} are identical though only $rebuilt ms were rebuilt", same >= out.size - rebuilt / 33 - 3)

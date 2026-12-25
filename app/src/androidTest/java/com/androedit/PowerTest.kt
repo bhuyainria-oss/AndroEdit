@@ -468,7 +468,7 @@ class PowerTest {
         ui.waitUntil(20_000) { ui.onAllNodesWithText("Export").fetchSemanticsNodes().isNotEmpty() }
         Thread.sleep(2_000)
         tap("Edit"); tap("Trim"); Thread.sleep(1_500); shot("r10_project_trim")
-        wheel("Fine-tune the start", 500); wheel("Fine-tune the end", 3_500); tap("Apply trim"); Thread.sleep(1_500); shot("r11_trimmed")
+        wheel("Fine-tune the start", 500); wheel("Fine-tune the end", 2_500); tap("Apply trim"); Thread.sleep(1_500); shot("r11_trimmed")
         tap("Back to all tools"); tap("Effects"); tap("Glitch"); tap("Done"); tap("Duration"); shot("r12_duration")
         // An end before the start is waited out until the other end is typed as well.
         type("From seconds", "1.5"); type("To seconds", "2,75"); shot("r13_typed")
@@ -482,7 +482,7 @@ class PowerTest {
         val d = app.drafts.first { it.id == p.id }
         val fx = d.layers.first { it.kind == LayerKind.FX }
         say("clip ${d.clips[0].startMs}..${d.clips[0].endMs}, effect ${fx.startMs}..${fx.endMs}, sound ${d.sounds[0].atMs} for ${d.sounds[0].durationMs}")
-        assertEquals(500L to 3_500L, d.clips[0].startMs to d.clips[0].endMs)
+        assertEquals(500L to 2_500L, d.clips[0].startMs to d.clips[0].endMs)
         assertEquals(1_500L to 2_750L, fx.startMs to fx.endMs)
         assertEquals(1_000L to 2_000L, d.sounds[0].atMs to d.sounds[0].durationMs)
     }
