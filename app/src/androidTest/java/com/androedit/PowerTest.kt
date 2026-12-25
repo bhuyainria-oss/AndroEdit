@@ -111,7 +111,7 @@ class PowerTest {
     private fun at(uri: Uri, ms: Long, x: Float = 0.5f, y: Float = 0.5f): Int = MediaProbe.frame(context, uri, ms)!!.copy(Bitmap.Config.ARGB_8888, false).let { it.getPixel((x * (it.width - 1)).toInt(), (y * (it.height - 1)).toInt()) }
     private fun name(c: Int): String {
         val r = Color.red(c); val g = Color.green(c); val b = Color.blue(c)
-        return when { minOf(r, g, b) > 190 -> "white"; maxOf(r, g, b) < 40 -> "black"; r > g + 40 && r > b + 25 -> "red"; b > r + 40 && b > g + 20 -> "blue"; r > b + 40 && g > b + 40 -> "yellow"; maxOf(r, g, b) - minOf(r, g, b) < 24 -> "grey"; else -> "%06x".format(c and 0xFFFFFF) }
+        return when { r > b + 60 && g > b + 60 -> "yellow"; minOf(r, g, b) > 190 -> "white"; maxOf(r, g, b) < 40 -> "black"; r > g + 40 && r > b + 25 -> "red"; b > r + 40 && b > g + 20 -> "blue"; maxOf(r, g, b) - minOf(r, g, b) < 24 -> "grey"; else -> "%06x".format(c and 0xFFFFFF) }
     }
 
     /** The average change from one frame to the next, away from the edges. */
@@ -216,7 +216,13 @@ class PowerTest {
     @Test fun voicesSingingAndBeats() = runBlocking {
         val still = MediaProbe.clip(context, asset("face.jpg")).copy(endMs = 5_000)
         val voice = MediaProbe.sound(context, asset("speech.m4a"), 0, voice = true)
-        suspend fun heard(s: Sound) = Pcm.mono16k(context, export(Project(clips = listOf(still), sounds = listOf(s))))
+        suspend fun heard(s: Sound): FloatArray {
+            val began = System.currentTimeMillis()
+            var last = 0f
+            val f = kotlinx.coroutines.withTimeoutOrNull(60_000) { Exporter.project(context, Project(clips = listOf(still), sounds = listOf(s)), ExportOptions(shortSide = 360)) { last = it } }
+            say("${s.voice} ${s.vocals} reached $last in ${System.currentTimeMillis() - began} ms")
+            return Pcm.mono16k(context, Uri.fromFile(f ?: error("${s.voice} ${s.vocals} never finished")))
+        }
         /** How often the sound crosses zero says roughly how high it is. */
         fun height(a: FloatArray): Double { var n = 0; for (i in 1 until a.size) if ((a[i] > 0.004f) != (a[i - 1] > 0.004f)) n++; return n * 8_000.0 / a.size }
         val plain = heard(voice)
@@ -327,7 +333,7 @@ class PowerTest {
         ui.waitUntil(20_000) { ui.onAllNodesWithText("Export").fetchSemanticsNodes().isNotEmpty() }
         Thread.sleep(2_500)
         shot("p01_editor")
-        tap("Effects"); Thread.sleep(3_000); shot("p02_effects"); tap("Glitch"); shot("p03_effect_added"); tap("Filters"); tap("Honey"); shot("p04_filter"); tap("Done"); tap("Back to all tools")
+        tap("Effects"); Thread.sleep(3_000); shot("p02_effects"); tap("Glitch"); shot("p03_effect_added"); tap("Filters"); tap("Vivid"); shot("p04_filter"); tap("Done"); tap("Back to all tools")
         tap("Text"); shot("p05_text_menu"); tap("Title templates"); shot("p06_titles"); tap("Lower third"); shot("p07_title_added")
         for (t in listOf("Styles", "Font", "Colour", "Layout", "Motion")) { tap(t); shot("p08_text_$t"); tap("Done") }
         tap("Follow"); shot("p09_follow"); tap("Done"); tap("Back to all tools"); tap("Back to all tools")
@@ -345,7 +351,7 @@ class PowerTest {
         shot("p23_home")
         val saved = app.drafts.first { it.id == p.id }
         say("panels left: fx ${saved.layers.filter { it.kind == LayerKind.FX }.map { "${it.fx} ${it.look}" }}, text ${saved.layers.count { it.kind == LayerKind.TEXT }}, beats ${saved.sounds.first().beats.size}, mask ${saved.clips[0].mask.shape}, adjust ${saved.clips[0].adjust}, curves flat ${saved.clips[0].curves.isFlat}")
-        assertTrue(saved.layers.any { it.kind == LayerKind.FX && it.fx == VideoFx.GLITCH && it.look == "honey" })
+        assertTrue(saved.layers.any { it.kind == LayerKind.FX && it.fx == VideoFx.GLITCH && it.look == "vivid" })
         assertEquals(2, saved.layers.count { it.kind == LayerKind.TEXT })
         assertTrue(saved.sounds.first().beats.size > 10)
         assertTrue(saved.clips.any { it.mask.shape == MaskShape.HEART } && saved.clips.any { !it.curves.isFlat } && saved.clips.any { it.adjust.sharpness > 0 })

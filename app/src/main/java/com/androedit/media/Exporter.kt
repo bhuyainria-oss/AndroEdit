@@ -84,6 +84,8 @@ object Exporter {
                         .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build()).build(),
                 )
         }
+        // Heavy effects can take a slow phone a while to prepare, and that isn't a failure.
+        builder.setMaxDelayBetweenMuxerSamplesMs(90_000)
         builder.configure()
         val transformer = builder.build()
         try {

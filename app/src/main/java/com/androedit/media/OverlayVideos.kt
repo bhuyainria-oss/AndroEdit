@@ -150,6 +150,8 @@ internal class VideoTap(context: Context, uri: String, private val patienceMs: L
         held = -1
         if (!arrived.tryAcquire(patienceMs, TimeUnit.MILLISECONDS)) return false
         shownUs = heldUs
+        // The new frame lands on whichever texture unit is active. This one is never used for anything else, so nothing gets overwritten.
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE7)
         frames.updateTexImage()
         frames.getTransformMatrix(matrix)
         target.use {
@@ -294,6 +296,10 @@ void main() {
             }
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             GLES20.glDisable(GLES20.GL_BLEND)
+            // The picture underneath belongs to Media3, so it isn't left within reach of the decoder.
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         }
 
         override fun release() {

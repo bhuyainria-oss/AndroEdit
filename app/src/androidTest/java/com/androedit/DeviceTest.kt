@@ -139,28 +139,33 @@ class DeviceTest {
     @Test fun exportsAFullProject() = runBlocking {
         val uri = video("a.mp4", 60, logo = false)
         val a = MediaProbe.clip(context, uri)
-        // Every effect and transition is used once, so each branch of the shader has to work.
-        val clips = VideoFx.entries.mapIndexed { i, fx ->
-            a.copy(
-                id = "c$i", startMs = 200, endMs = 700, fx = fx, look = if (i % 2 == 0) "teal" else "original", speed = if (i == 3) 2f else 1f,
-                rotation = if (i == 4) 90 else 0, flipH = i == 5, transition = Transition.entries[i % Transition.entries.size], transitionMs = 300,
+        // Every effect and transition is used once, so each branch of the shader has to work. Real projects use a few at a time.
+        var out = File("")
+        for ((round, some) in VideoFx.entries.chunked(8).withIndex()) {
+            val clips = some.mapIndexed { i, fx ->
+                a.copy(
+                    id = "c$i", startMs = 200, endMs = 700, fx = fx, look = if (i % 2 == 0) "teal" else "original", speed = if (i == 3) 2f else 1f,
+                    rotation = if (i == 4) 90 else 0, flipH = i == 5, transition = Transition.entries[(round * 7 + i) % Transition.entries.size], transitionMs = 300,
+                )
+            }
+            val length = clips.sumOf { it.durationMs }
+            val p = Project(
+                clips = clips, ratio = Ratio.TALL, backdrop = Backdrop.BLUR,
+                layers = listOf(
+                    Layer(kind = LayerKind.TEXT, startMs = 0, endMs = length, text = "Hello", motion = LayerMotion.POP),
+                    Layer(kind = LayerKind.STICKER, startMs = 300, endMs = 2_000, text = "🎬", y = 0.2f, size = 0.2f),
+                    Layer(kind = LayerKind.COVER, startMs = 0, endMs = length, x = 0.5f, y = 0.5f, pixelate = true),
+                    Layer(kind = LayerKind.COVER, startMs = 0, endMs = length, x = 0.2f, y = 0.5f, round = true),
+                ),
             )
+            val began = System.currentTimeMillis()
+            out = Exporter.project(context, p, ExportOptions(shortSide = 360)) {}
+            println("AndroEdit: effects ${some.first()} to ${some.last()} took ${System.currentTimeMillis() - began} ms")
+            val v = MediaProbe.video(context, Uri.fromFile(out))
+            assertEquals(360, v.width)
+            assertEquals(640, v.height)
+            assertEquals(length.toDouble(), v.durationMs.toDouble(), 250.0)
         }
-        val length = clips.sumOf { it.durationMs }
-        val p = Project(
-            clips = clips, ratio = Ratio.TALL, backdrop = Backdrop.BLUR,
-            layers = listOf(
-                Layer(kind = LayerKind.TEXT, startMs = 0, endMs = length, text = "Hello", motion = LayerMotion.POP),
-                Layer(kind = LayerKind.STICKER, startMs = 300, endMs = 2_000, text = "🎬", y = 0.2f, size = 0.2f),
-                Layer(kind = LayerKind.COVER, startMs = 0, endMs = length, x = 0.5f, y = 0.5f, pixelate = true),
-                Layer(kind = LayerKind.COVER, startMs = 0, endMs = length, x = 0.2f, y = 0.5f, round = true),
-            ),
-        )
-        val out = Exporter.project(context, p, ExportOptions(shortSide = 360)) {}
-        val v = MediaProbe.video(context, Uri.fromFile(out))
-        assertEquals(360, v.width)
-        assertEquals(640, v.height)
-        assertEquals(length.toDouble(), v.durationMs.toDouble(), 250.0)
         MediaProbe.frame(context, Uri.fromFile(out), 1_000)?.let { b ->
             val dir = File(context.getExternalFilesDir(null), "shots").apply { mkdirs() }
             File(dir, "export_frame.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }

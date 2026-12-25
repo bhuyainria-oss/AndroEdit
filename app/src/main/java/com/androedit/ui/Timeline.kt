@@ -202,7 +202,7 @@ fun Timeline(model: EditorModel, onAddClip: () -> Unit, modifier: Modifier = Mod
             }
             Column(Modifier.width(max(total.value, 1f).dp).verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (row in lanes(project.layers, { it.startMs }, { it.endMs })) {
-                    Box(Modifier.fillMaxWidth().height(28.dp)) { row.forEach { LayerBar(model, it, pxPerMs) } }
+                    Box(Modifier.fillMaxWidth().height(30.dp)) { row.forEach { LayerBar(model, it, pxPerMs) } }
                 }
                 for (row in lanes(project.sounds, { it.atMs }, { if (it.loop) project.durationMs else it.atMs + it.durationMs })) {
                     Box(Modifier.fillMaxWidth().height(34.dp)) { row.forEach { SoundBar(model, it, pxPerMs) } }
