@@ -29,6 +29,8 @@ Needs Android 10 or later. Written in Kotlin with Jetpack Compose, Media3 and a 
 
 **Clean up:** paint roughly over a logo, text or object and it is removed. Up to six marks at once, each with its own time range, a preview of any frame, and a mode for objects that move. Works on photos too.
 
+**Templates:** 14 to start from, and any project can become one. Each shows itself on sample pictures with its real cuts, effects, transitions and text (`media/TemplateReel.kt`), and plays in full with music when it is opened. The sample pictures were drawn for this app.
+
 **Original quality:** exports match the originals' size, frame rate and quality unless you choose otherwise. A project that is only cuts and joins of matching videos is copied instead of rebuilt.
 
 **Trimming:** keep a part or cut one out, with zoom, typed times and wheels that move by single frames. The same screen works in Quick trim and on clips in a project.

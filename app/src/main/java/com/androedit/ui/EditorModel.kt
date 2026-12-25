@@ -312,10 +312,11 @@ class EditorModel(private val app: Application, initial: Project, private val on
             if (!now) delay(140)
             val p = player ?: return@launch
             if (target.clips.isEmpty()) return@launch
-            val wasPlaying = p.playWhenReady
             try {
                 val (w, h) = target.canvasSize(540)
                 val composition = withContext(Dispatchers.Default) { Compositor.build(app, target, w, h, forPreview = true, stage = stage, missing = missing) }
+                // Asked only now: play may have been pressed while this was being put together.
+                val wasPlaying = p.playWhenReady
                 p.setComposition(composition, positionMs)
                 p.prepare()
                 p.playWhenReady = wasPlaying
