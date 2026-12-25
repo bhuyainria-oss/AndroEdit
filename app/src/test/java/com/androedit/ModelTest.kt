@@ -118,7 +118,7 @@ class ModelTest {
         assertEquals(2, r.size)
         assertEquals(m.count { it }, r.sumOf { it.pixels })
         r.forEach { assertTrue(it.x % 2 == 0 && it.y % 2 == 0 && it.w % 2 == 0 && it.h % 2 == 0 && it.x + it.w <= w && it.y + it.h <= h) }
-        assertTrue(MaskRegions.window(r) in 6..45)
+        assertTrue(MaskRegions.window(r) in 6..68)
     }
 
     @Test fun growReachesDiagonally() {

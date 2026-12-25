@@ -176,6 +176,7 @@ class TimeMap(private val spanMs: Long, speed: Float, curve: List<CurvePoint>) {
     val totalMs: Long = max(1, ends.last().roundToLong())
 
     fun toSource(outMs: Long): Long {
+        if (outMs >= totalMs) return spanMs
         val i = ends.indexOfFirst { outMs < it }.let { if (it < 0) steps.lastIndex else it }
         val before = if (i == 0) 0.0 else ends[i - 1]
         return (i * sliceMs + (outMs - before) * steps[i]).roundToLong().coerceIn(0, spanMs)
