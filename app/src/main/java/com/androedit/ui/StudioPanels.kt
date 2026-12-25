@@ -398,7 +398,7 @@ fun SpeakPanel(model: EditorModel) {
     LabeledSlider("Speed", rate, 0.4f..2.5f, "%.1fx".format(rate)) { rate = it }
     LabeledSlider("Pitch", pitch, 0.5f..2f, "%.1fx".format(pitch)) { pitch = it }
     BigButton({
-        val s = speaker ?: return@Button
+        val s = speaker ?: return@BigButton
         val who = person ?: people.firstOrNull { it.language == (language ?: people.first().language) }?.id
         model.pause()
         scope.launch { model.addSpeech(s, text, who, rate, pitch) }
