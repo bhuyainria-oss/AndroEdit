@@ -13,8 +13,8 @@ android {
         applicationId = "com.androedit"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "3.0.0"
+        versionCode = 4
+        versionName = "3.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         externalNativeBuild {
@@ -47,6 +47,8 @@ android {
         disable += "UnsafeOptInUsageError"
         abortOnError = false
     }
+    // Read straight from the app, without unpacking.
+    androidResources { noCompress += listOf("bin", "param") }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
         // The speech library picks the version for this phone's processor from a folder, so libraries must be real files.

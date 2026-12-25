@@ -85,6 +85,7 @@ struct Flow {
 struct Frame {
   std::vector<uint8_t> px;  // interleaved Y U V
   std::vector<uint8_t> raw; // the I420 input, returned untouched outside the region
+  std::vector<uint8_t> guess; // the same picture with the region filled in by itself, if there is one
   bool active = true;
   Flow toNext, toPrev;
 };
@@ -550,9 +551,12 @@ struct Engine::Impl {
     return p;
   }
 
-  void push(const uint8_t* i420, bool active) {
+  bool guided = false;
+
+  void push(const uint8_t* i420, bool active, const uint8_t* guess = nullptr) {
     auto f = std::make_unique<Frame>();
     f->active = active;
+    if (guess) { f->guess.assign(guess, guess + size_t(w) * h * 3); guided = true; }
     f->raw.assign(i420, i420 + size_t(w) * h * 3 / 2);
     f->px.resize(size_t(w) * h * 3);
     int cw = w / 2, ch = h / 2;
@@ -752,9 +756,131 @@ struct Engine::Impl {
       }
   }
 
+  void store(const Frame& f, const std::vector<float>& out, uint8_t* dst) {
+    size_t n = fill.size();
+    std::vector<uint8_t> done = f.px;
+    for (size_t p = 0; p < n; p++) for (int c = 0; c < 3; c++) done[size_t(fill[p]) * 3 + c] = toU8(out[p * 3 + c]);
+    int cw = w / 2, ch = h / 2;
+    uint8_t *U = dst + size_t(w) * h, *V = U + size_t(cw) * ch;
+    for (int i : fill) dst[i] = done[size_t(i) * 3];
+    for (int y = 0; y < ch; y++) for (int x = 0; x < cw; x++) {
+      int cnt = 0, su = 0, sv = 0;
+      for (int j = 0; j < 2; j++) for (int k = 0; k < 2; k++) {
+        size_t q = size_t(2 * y + j) * w + 2 * x + k;
+        if (slot[q] >= 0) { cnt++; su += done[q * 3 + 1]; sv += done[q * 3 + 2]; }
+      }
+      if (cnt) { U[size_t(y) * cw + x] = uint8_t((su + cnt / 2) / cnt); V[size_t(y) * cw + x] = uint8_t((sv + cnt / 2) / cnt); }
+    }
+    lastOut.swap(done);
+  }
+
+  // The filled-in picture for a frame. Frames without one of their own borrow it from the frames on either side.
+  bool guessFor(int t, std::vector<uint8_t>& out) {
+    Frame& f = frame(t);
+    if (!f.guess.empty()) { out = f.guess; return true; }
+    int last = first + int(frames.size()) - 1, reach = 12, ends[2] = {-1, -1};
+    for (int side = 0; side < 2; side++) for (int k = t, d = side ? 1 : -1, n = 0; n < reach; n++) {
+      if (d > 0 ? k >= last : k <= first) break;
+      if ((d > 0 ? frame(k).toNext : frame(k).toPrev).cut) break;
+      k += d;
+      if (!frame(k).guess.empty()) { ends[side] = k; break; }
+    }
+    if (ends[0] < 0 && ends[1] < 0) return false;
+    out = f.px;
+    size_t n = fill.size();
+    std::vector<float> got[2], off[2];
+    for (int side = 0; side < 2; side++) {
+      if (ends[side] < 0) continue;
+      got[side].assign(n * 3, 0); off[side].assign(n, 1e6f);
+      int e = ends[side], d = side ? 1 : -1; const uint8_t* g = frame(e).guess.data();
+      parallelFor(0, int(n), [&](int a, int b) {
+        for (int p = a; p < b; p++) {
+          float x = float(fill[size_t(p)] % w), y = float(fill[size_t(p)] / w);
+          for (int k = t; k != e; k += d) { float dx, dy; (d > 0 ? frame(k).toNext : frame(k).toPrev).sample(x, y, dx, dy); x += dx; y += dy; }
+          sampleU8(g, w, h, x, y, &got[side][size_t(p) * 3]);
+          // How well the picture around this spot agrees tells how far to trust it.
+          float miss = 0, cnt = 0; int X = fill[size_t(p)] % w, Y = fill[size_t(p)] / w;
+          for (int j = -9; j <= 9; j += 3) for (int i = -9; i <= 9; i += 3) {
+            int qx = X + i, qy = Y + j; if (qx < 0 || qy < 0 || qx >= w || qy >= h || mask[size_t(qy) * w + qx] != kKeep) continue;
+            float s[3]; sampleU8(g, w, h, x + float(i), y + float(j), s); miss += std::fabs(s[0] - f.px[(size_t(qy) * w + qx) * 3]); cnt++;
+          }
+          off[side][size_t(p)] = (cnt > 0 ? miss / cnt : 20.f) + 1.f;
+        }
+      });
+    }
+    for (size_t p = 0; p < n; p++) {
+      float a = ends[0] < 0 ? 0 : 1.f / (off[0][p] * off[0][p] * float(t - ends[0])), b = ends[1] < 0 ? 0 : 1.f / (off[1][p] * off[1][p] * float(ends[1] - t));
+      for (int c = 0; c < 3; c++) out[size_t(fill[p]) * 3 + c] = toU8(((a > 0 ? a * got[0][p * 3 + c] : 0) + (b > 0 ? b * got[1][p * 3 + c] : 0)) / (a + b));
+    }
+    return true;
+  }
+
+  // With a filled-in picture at hand, pixels found in other frames are used only where they can be trusted.
+  void renderGuided(int t, const std::vector<uint8_t>& guess, uint8_t* dst) {
+    Frame& f = frame(t);
+    size_t n = fill.size();
+    std::vector<Src> src(n), found(n);
+    std::vector<uint8_t> sure(size_t(w) * h, 0);
+    parallelFor(0, int(n), [&](int a, int b) {
+      for (int p = a; p < b; p++) {
+        int i = fill[size_t(p)], x = i % w, y = i / w;
+        Src s1, s2; int n1 = 0, n2 = 0;
+        bool h1 = trace(t, x, y, 1, s1, n1), h2 = trace(t, x, y, -1, s2, n2);
+        if (!h1 && !h2) continue;
+        float c1[3], c2[3]; const uint8_t* g = &guess[size_t(i) * 3];
+        if (h1) sampleU8(s1.img, w, h, s1.x, s1.y, c1);
+        if (h2) sampleU8(s2.img, w, h, s2.x, s2.y, c2);
+        auto gap = [](const float* u, const float* v) { return std::fabs(u[0] - v[0]) + 0.7f * (std::fabs(u[1] - v[1]) + std::fabs(u[2] - v[2])); };
+        float gf[3] = {float(g[0]), float(g[1]), float(g[2])};
+        Src best = h1 && (!h2 || n1 <= n2) ? s1 : s2; const float* cb = h1 && (!h2 || n1 <= n2) ? c1 : c2;
+        bool agree = h1 && h2 && gap(c1, c2) < 18.f, near = gap(cb, gf) < 24.f;
+        if ((agree && gap(cb, gf) < 70.f) || (near && std::min(h1 ? n1 : 999, h2 ? n2 : 999) < 20)) { found[size_t(p)] = best; sure[size_t(i)] = 1; }
+      }
+    });
+    size_t used = 0;
+    for (size_t p = 0; p < n; p++) {
+      int i = fill[p], x = i % w, y = i / w, votes = 0, all = 0;
+      for (int j = -2; j <= 2; j++) for (int k = -2; k <= 2; k++) {
+        int X = x + k, Y = y + j; if (X < 0 || Y < 0 || X >= w || Y >= h) continue; size_t q = size_t(Y) * w + X;
+        if (slot[q] >= 0) { all++; votes += sure[q]; }
+      }
+      if (sure[size_t(i)] && votes * 3 >= all * 2) { src[p] = found[p]; used++; }
+      else src[p] = {guess.data(), float(x), float(y), -1};
+    }
+    revealedSum += double(used) / double(n); activeFrames++;
+    std::vector<float> out(n * 3);
+    for (size_t p = 0; p < n; p++) sampleU8(src[p].img, w, h, src[p].x, src[p].y, &out[p * 3]);
+    if (used) blend(f, src, out);
+    if (!lastOut.empty() && !f.toPrev.cut) {
+      // Leans on the frame before wherever that still fits, which keeps the fill from shimmering.
+      std::vector<float> old(n * 3), miss(size_t(w) * h, -1);
+      parallelFor(0, int(n), [&](int a, int b) {
+        for (int p = a; p < b; p++) {
+          int x = fill[size_t(p)] % w, y = fill[size_t(p)] / w; float dx, dy; f.toPrev.sample(float(x), float(y), dx, dy);
+          sampleU8(lastOut.data(), w, h, float(x) + dx, float(y) + dy, &old[size_t(p) * 3]);
+          float e = 0; for (int c = 0; c < 3; c++) e += std::fabs(old[size_t(p) * 3 + c] - out[size_t(p) * 3 + c]);
+          miss[size_t(fill[size_t(p)])] = e;
+        }
+      });
+      parallelFor(0, int(n), [&](int a, int b) {
+        for (int p = a; p < b; p++) {
+          int x = fill[size_t(p)] % w, y = fill[size_t(p)] / w; float e = 0, cnt = 0;
+          for (int j = -3; j <= 3; j++) for (int k = -3; k <= 3; k++) { int X = x + k, Y = y + j; if (X < 0 || Y < 0 || X >= w || Y >= h) continue; float m = miss[size_t(Y) * w + X]; if (m >= 0) { e += m; cnt++; } }
+          e /= cnt * 7.f; float k = 0.7f * std::exp(-e * e);
+          for (int c = 0; c < 3; c++) out[size_t(p) * 3 + c] += k * (old[size_t(p) * 3 + c] - out[size_t(p) * 3 + c]);
+        }
+      });
+    }
+    store(f, out, dst);
+  }
+
   void render(int t, uint8_t* dst) {
     Frame& f = frame(t);
     std::memcpy(dst, f.raw.data(), f.raw.size());
+    if (guided && f.active && !fill.empty()) {
+      std::vector<uint8_t> g;
+      if (guessFor(t, g)) { renderGuided(t, g, dst); return; }
+    }
     if (t > 0 && t > first) advanceMap(f.toPrev);
     if (!f.active || fill.empty()) { lastOut.clear(); return; }
 
@@ -850,20 +976,7 @@ struct Engine::Impl {
       fade--;
     }
 
-    std::vector<uint8_t> done = f.px;
-    for (size_t p = 0; p < n; p++) for (int c = 0; c < 3; c++) done[size_t(fill[p]) * 3 + c] = toU8(out[p * 3 + c]);
-    int cw = w / 2, ch = h / 2;
-    uint8_t *U = dst + size_t(w) * h, *V = U + size_t(cw) * ch;
-    for (int i : fill) dst[i] = done[size_t(i) * 3];
-    for (int y = 0; y < ch; y++) for (int x = 0; x < cw; x++) {
-      int cnt = 0, su = 0, sv = 0;
-      for (int j = 0; j < 2; j++) for (int k = 0; k < 2; k++) {
-        size_t q = size_t(2 * y + j) * w + 2 * x + k;
-        if (slot[q] >= 0) { cnt++; su += done[q * 3 + 1]; sv += done[q * 3 + 2]; }
-      }
-      if (cnt) { U[size_t(y) * cw + x] = uint8_t((su + cnt / 2) / cnt); V[size_t(y) * cw + x] = uint8_t((sv + cnt / 2) / cnt); }
-    }
-    lastOut.swap(done);
+    store(f, out, dst);
   }
 
   bool pop(uint8_t* dst) {
@@ -878,7 +991,7 @@ struct Engine::Impl {
 
 Engine::Engine(int width, int height, const uint8_t* mask, int window) : impl_(new Impl(width, height, mask, window)) {}
 Engine::~Engine() = default;
-void Engine::push(const uint8_t* i420, bool active) { impl_->push(i420, active); }
+void Engine::push(const uint8_t* i420, bool active, const uint8_t* guess) { impl_->push(i420, active, guess); }
 void Engine::finish() { impl_->finished = true; }
 bool Engine::pop(uint8_t* i420) { return impl_->pop(i420); }
 Stats Engine::stats() const {

@@ -1,5 +1,6 @@
 package com.androedit.ui
 
+import androidx.compose.foundation.layout.size
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -19,11 +20,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -104,21 +102,23 @@ private fun RenderOverlay(app: AppModel, state: RenderState) {
             state.error != null -> Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                 Text("That didn't work", style = MaterialTheme.typography.headlineSmall)
                 Text(state.error, Modifier.padding(vertical = 12.dp), color = Tone.muted, textAlign = TextAlign.Center)
-                Button(app::dismissRender) { Text("Go back") }
+                BigButton(app::dismissRender) { Text("Go back") }
             }
             done == null -> {
                 KeepScreenOn()
                 Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-                    Text("${(state.progress * 100).toInt()}%", style = MaterialTheme.typography.headlineLarge.tabular)
-                    Text(state.title, Modifier.padding(top = 4.dp, bottom = 20.dp), color = Tone.muted, textAlign = TextAlign.Center)
-                    LinearProgressIndicator({ state.progress }, Modifier.fillMaxWidth(), trackColor = Tone.line)
+                    Box(contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator({ state.progress }, Modifier.size(190.dp), strokeWidth = 10.dp, trackColor = Tone.raised)
+                        Text("${(state.progress * 100).toInt()}%", style = MaterialTheme.typography.headlineLarge.tabular)
+                    }
+                    Text(state.title, Modifier.padding(top = 26.dp), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
                     val spent = System.currentTimeMillis() - state.startedAt
                     val left = if (state.progress > 0.04f && spent > 3000) (spent / state.progress * (1 - state.progress)).toLong() else null
                     Text(
                         if (left == null) "Working out how long this will take" else "About ${clock(left + 1000)} left",
-                        Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium.tabular, color = Tone.muted,
+                        Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium.tabular, color = Tone.muted,
                     )
-                    TextButton(app::cancelRender, Modifier.padding(top = 20.dp)) { Text("Cancel") }
+                    QuietButton(app::cancelRender, Modifier.padding(top = 28.dp)) { Text("Cancel", Modifier.padding(horizontal = 16.dp)) }
                 }
             }
             else -> Column(Modifier.fillMaxSize().navigationBarsPadding()) {
@@ -128,8 +128,8 @@ private fun RenderOverlay(app: AppModel, state: RenderState) {
                 }
                 done.note?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, color = Tone.muted) }
                 Row(Modifier.fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(app::dismissRender, Modifier.weight(1f).height(50.dp)) { Text("Done") }
-                    Button({ share(context, done.uri, done.kind.mime) }, Modifier.weight(1f).height(50.dp)) { Text("Share") }
+                    QuietButton(app::dismissRender, Modifier.weight(1f).height(50.dp)) { Text("Done") }
+                    BigButton({ share(context, done.uri, done.kind.mime) }, Modifier.weight(1f).height(50.dp)) { Text("Share") }
                 }
             }
         }

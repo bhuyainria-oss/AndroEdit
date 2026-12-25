@@ -3,10 +3,21 @@ project(androedit C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-add_library(regionfill SHARED region_fill.cpp jni.cpp)
+include(FetchContent)
+# ncnn (BSD 3-clause) runs the small picture model for Clean up. These are its own published builds.
+FetchContent_Declare(ncnnpack
+  URL https://github.com/Tencent/ncnn/releases/download/20261020/ncnn-20261020-android.zip
+  URL_HASH SHA256=62a9edb493ceb42a5c9cbf2d3a79b3f44bff06c625134ffb64d183dcc42c25fc)
+FetchContent_MakeAvailable(ncnnpack)
+set(ncnn_DIR ${ncnnpack_SOURCE_DIR}/${ANDROID_ABI}/lib/cmake/ncnn)
+find_package(ncnn REQUIRED CONFIG NO_CMAKE_FIND_ROOT_PATH)
+
+add_library(regionfill SHARED region_fill.cpp mark.cpp jni.cpp)
 # NaN marks unknown positions in the engine, so finite-math assumptions stay off.
 target_compile_options(regionfill PRIVATE -O3 -ffast-math -fno-finite-math-only -Wall -Wextra)
-target_link_libraries(regionfill log)
+target_link_libraries(regionfill ncnn android log)
+# ncnn is built without exceptions; the bridge to Kotlin needs them.
+set_source_files_properties(jni.cpp region_fill.cpp mark.cpp PROPERTIES COMPILE_OPTIONS "-fexceptions;-frtti")
 
 add_library(motion SHARED motion.cpp motion_jni.cpp)
 target_compile_options(motion PRIVATE -O3 -ffast-math -Wall -Wextra)
@@ -19,7 +30,6 @@ target_compile_options(denoise PRIVATE -O3 -w)
 
 # whisper.cpp (MIT licence) for captions. It has no 32-bit build with run-time CPU selection, so captions need a 64-bit phone.
 if(NOT ANDROID_ABI STREQUAL "armeabi-v7a")
-  include(FetchContent)
   set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
   set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
   set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)

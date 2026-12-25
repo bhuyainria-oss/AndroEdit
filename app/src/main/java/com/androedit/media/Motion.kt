@@ -187,6 +187,22 @@ object MotionTools {
         val to = clip.sourceAt((range.last - start).coerceIn(0, clip.durationMs)) * 1000
         val now = clip.sourceAt((atMs - start).coerceIn(0, clip.durationMs - 1)) * 1000
         val first = turn(ClipGeometry.toSource(clip, project, box, atMs - start), rotation, back = true)
+        val path = track(context, source, first, now, from, to, onProgress).map { (t, b) ->
+            val into = clip.time.toTimeline(t / 1000 - clip.startMs)
+            val s = turn(CoverKey(0, b[0], b[1], b[2], b[3]), rotation, back = false)
+            ClipGeometry.toCanvas(clip, project, s.x, s.y, s.w, s.h, start + into, into)
+        }
+        calm(path)
+    }
+
+    /** The same for a plain video, with everything measured on its own upright frame and in its own time. */
+    suspend fun followIn(context: Context, source: Uri, box: CoverKey, atMs: Long, range: LongRange, onProgress: (Float) -> Unit): List<CoverKey> = withContext(Dispatchers.Default) {
+        val rotation = MediaProbe.video(context, source).rotation
+        calm(track(context, source, turn(box, rotation, back = true), atMs * 1000, range.first * 1000, range.last * 1000, onProgress).map { (t, b) -> turn(CoverKey(t / 1000, b[0], b[1], b[2], b[3]), rotation, back = false) })
+    }
+
+    /** Positions on the frame as it is stored, by time in microseconds. */
+    private suspend fun track(context: Context, source: Uri, first: CoverKey, now: Long, from: Long, to: Long, onProgress: (Float) -> Unit): List<Pair<Long, FloatArray>> {
         val found = ArrayList<Pair<Long, FloatArray>>()
         FrameReader(context, source).use { reader ->
             val k = max(1f, max(reader.width, reader.height) / 640f)
@@ -233,12 +249,7 @@ object MotionTools {
                 }
             } finally { if (handle != 0L) NativeMotion.followFree(handle) }
         }
-        val path = found.sortedBy { it.first }.map { (t, b) ->
-            val into = clip.time.toTimeline(t / 1000 - clip.startMs)
-            val s = turn(CoverKey(0, b[0], b[1], b[2], b[3]), rotation, back = false)
-            ClipGeometry.toCanvas(clip, project, s.x, s.y, s.w, s.h, start + into, into)
-        }
-        calm(path)
+        return found.sortedBy { it.first }
     }
 
     /** Turns a box between how a video is stored and how it's shown. */

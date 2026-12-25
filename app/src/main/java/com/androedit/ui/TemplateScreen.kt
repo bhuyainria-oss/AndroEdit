@@ -8,15 +8,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,15 +55,14 @@ fun TemplateCard(t: Template, onOpen: () -> Unit, onHold: () -> Unit) {
 fun TemplateScreen(app: AppModel, t: Template) {
     // Fewer clips are fine: they are used again at different moments.
     val pick = rememberPicker(maxOf(2, t.slots), PickVisualMedia.ImageAndVideo) { app.fillTemplate(t, it) }
-    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
-        TopBar(t.name, { app.back() })
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Rhythm(t, 72.dp)
-            Text(t.about, style = MaterialTheme.typography.headlineSmall)
-            Text(facts(t), style = MaterialTheme.typography.bodyLarge.tabular, color = Tone.muted)
-            Text("Pick up to ${maxOf(2, t.slots)} videos or photos, in the order you want them. You can change everything afterwards.", style = MaterialTheme.typography.bodyMedium, color = Tone.muted)
+    Column(Modifier.fillMaxSize()) {
+        StudioBar(t.name, { app.back() })
+        Box(Modifier.weight(1f).fillMaxWidth().padding(20.dp), contentAlignment = androidx.compose.ui.Alignment.Center) { Rhythm(t, 150.dp) }
+        Desk {
+            Text(t.about, style = MaterialTheme.typography.titleMedium)
+            Text(facts(t), style = MaterialTheme.typography.bodyMedium.tabular, color = Tone.muted)
+            Text("Pick up to ${maxOf(2, t.slots)} videos or photos, in the order you want them.", style = MaterialTheme.typography.bodyMedium, color = Tone.muted)
+            MainButton("Choose clips", Modifier.fillMaxWidth(), onClick = pick)
         }
-        Spacer(Modifier.weight(1f))
-        Button(pick, Modifier.fillMaxWidth().padding(20.dp).height(52.dp)) { Text("Choose clips") }
     }
 }

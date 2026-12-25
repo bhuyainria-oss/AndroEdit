@@ -133,7 +133,7 @@ fun Dial(icon: ImageVector, label: String, value: Float, selected: Boolean, onCl
 }
 
 @Composable
-fun Note(text: String) = Text(text, Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodyMedium, color = Tone.muted)
+fun Note(text: String) = Text(text, Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = Tone.muted)
 
 @Composable
 fun Label(text: String) = Text(text, Modifier.padding(top = 8.dp, bottom = 2.dp), style = MaterialTheme.typography.labelMedium, color = Tone.muted)
@@ -165,6 +165,6 @@ fun RatioMark(aspect: Float, colour: Color) = Canvas(Modifier.size(34.dp)) {
 }
 
 @Composable
-fun DoneButton(onClick: () -> Unit) = androidx.compose.material3.IconButton(onClick) {
-    Icon(androidx.compose.material.icons.Icons.Rounded.Check, null, Modifier.size(26.dp).semantics { contentDescription = "Done" }, tint = Tone.pencil)
-}
+fun DoneButton(onClick: () -> Unit) = Box(
+    Modifier.padding(end = 6.dp).size(44.dp, 36.dp).clip(CircleShape).background(Tone.pencil).clickable(onClick = onClick).semantics { contentDescription = "Done" }, contentAlignment = Alignment.Center,
+) { Icon(androidx.compose.material.icons.Icons.Rounded.Check, null, Modifier.size(22.dp), tint = Tone.onPencil) }

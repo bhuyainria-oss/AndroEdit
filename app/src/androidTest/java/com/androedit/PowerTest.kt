@@ -54,7 +54,12 @@ import com.androedit.model.VideoFx
 import com.androedit.model.Vocals
 import com.androedit.model.VoiceFx
 import com.androedit.ui.AppModel
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import com.androedit.ui.Screen
+import com.androedit.ui.Task
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -381,5 +386,48 @@ class PowerTest {
         ui.runOnUiThread { app.open(Screen.Photo(Uri.parse(b.uri))) }
         Thread.sleep(2_500)
         tap("Straighten"); shot("p27_straighten"); tap("Done"); tap("Adjust"); shot("p28_photo_adjust"); tap("Done"); tap("Text"); tap("Styles"); shot("p29_photo_text")
+    }
+
+    /** Opens every tool that has a screen of its own and uses it, so the layout checks see each state. */
+    @Test fun toolScreensOpen() {
+        watch()
+        val app = ViewModelProvider(ui.activity)[AppModel::class.java]
+        val clip = asset("sound.mp4")
+        val face = asset("face.jpg")
+        val pad = hasContentDescription("Paint over what you want removed")
+        fun paint(fx: Float = 0.3f, tx: Float = 0.6f) = ui.onNode(pad).performTouchInput { swipe(Offset(width * fx, height * 0.5f), Offset(width * tx, height * 0.52f), 500) }
+        fun share(name: String) { val r = ui.onNode(pad).fetchSemanticsNode().boundsInRoot; say("picture area on $name is ${(r.height * 100 / ui.activity.window.decorView.height).toInt()}% of the height") }
+
+        ui.runOnUiThread { app.open(Screen.Clean(clip)) }
+        ui.waitUntil(20_000) { ui.onAllNodes(pad).fetchSemanticsNodes().isNotEmpty() }
+        shot("q01_clean"); share("Clean up")
+        paint(); shot("q02_painted")
+        for (t in listOf("Lasso", "Box", "Eraser", "Brush")) tap(t)
+        tap("Undo last stroke"); tap("Redo stroke"); tap("Another mark"); shot("q03_two_marks"); tap("Remove mark 2")
+        tap("Faster"); tap("Preview")
+        ui.waitUntil(120_000) { ui.onAllNodesWithText("Keep painting").fetchSemanticsNodes().isNotEmpty() }
+        shot("q04_preview"); tap("Keep painting"); tap("Moving object"); tap("Object"); shot("q05_object")
+        ui.runOnUiThread { app.back() }
+
+        for (t in Task.entries) {
+            ui.runOnUiThread { app.open(Screen.Convert(clip, t)) }
+            ui.waitUntil(20_000) { ui.onAllNodesWithText(t.action).fetchSemanticsNodes().isNotEmpty() }
+            Thread.sleep(1_200); shot("q10_$t")
+            ui.runOnUiThread { app.back() }
+        }
+        ui.runOnUiThread { app.open(Screen.Collage(listOf(face, face, face))) }
+        Thread.sleep(2_000)
+        shot("q20_collage"); tap("Shape"); shot("q21_shape"); tap("4:5"); tap("Style"); shot("q22_style")
+        ui.onNode(hasContentDescription("Collage. Tap a photo to select it, then drag or pinch.")).performTouchInput { click(Offset(width * 0.2f, height * 0.2f)) }
+        Thread.sleep(500); shot("q23_picked"); tap("Closer"); tap("Done")
+        ui.runOnUiThread { app.back(); app.open(Screen.Photo(face)) }
+        ui.waitUntil(20_000) { ui.onAllNodesWithText("Crop").fetchSemanticsNodes().isNotEmpty() }
+        shot("q30_photo"); tap("Crop"); shot("q31_crop"); tap("1:1"); tap("Apply crop")
+        tap("Clean up"); paint(0.45f, 0.55f); shot("q32_photo_clean"); share("photo Clean up"); tap("Remove it")
+        ui.waitUntil(60_000) { ui.onAllNodes(hasContentDescription("Hold to see the original")).fetchSemanticsNodes().isNotEmpty() }
+        shot("q33_photo_cleaned"); tap("Done"); shot("q34_photo_after")
+        ui.runOnUiThread { app.back(); app.open(Screen.UseTemplate(app.templates.first())) }
+        shot("q40_template")
+        ui.runOnUiThread { app.back() }
     }
 }

@@ -3,7 +3,6 @@ package com.androedit.ui
 import android.media.MediaPlayer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
@@ -33,7 +32,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -271,7 +269,7 @@ fun CaptionsPanel(app: AppModel, model: EditorModel) {
         }
         val ready = remember(kind) { CaptionMaker.hasModel(context, kind) }
         Note(if (ready) "Your phone writes the captions itself. Nothing is uploaded." else "The first time, a ${fileSize(kind.bytes)} speech model is downloaded from Hugging Face. After that it works offline, and your video never leaves the phone.")
-        Button({
+        BigButton({
             model.pause()
             val project = model.project
             app.start("Writing captions") { progress ->
@@ -307,12 +305,12 @@ fun SteadyPanel(app: AppModel, model: EditorModel) {
     var level by rememberSaveable { mutableStateOf(Steadiness.MEDIUM) }
     if (c.steadied) {
         Note("This clip has been steadied.")
-        OutlinedButton({ model.unrender() }, Modifier.fillMaxWidth()) { Text("Go back to the original") }
+        QuietButton({ model.unrender() }, Modifier.fillMaxWidth()) { Text("Go back to the original") }
         return
     }
     Chips { Steadiness.entries.forEach { s -> Choice(s.label, level == s) { level = s } } }
     Note("Takes out hand shake. Stronger settings enlarge the picture more to hide the moving edges.")
-    Button({
+    BigButton({
         model.pause()
         app.start("Steadying the clip") { p -> model.steadied(c.id, MotionTools.steady(context, c, level, p)); model.panel = null; null }
     }, Modifier.fillMaxWidth()) { Text("Steady it") }
@@ -329,7 +327,7 @@ fun FollowPanel(app: AppModel, model: EditorModel) {
         Text("Grow and shrink with it", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = Tone.muted)
         Switch(scale, { scale = it })
     }
-    Button({
+    BigButton({
         model.pause()
         val project = model.project
         val at = model.positionMs
@@ -399,7 +397,7 @@ fun SpeakPanel(model: EditorModel) {
     }
     LabeledSlider("Speed", rate, 0.4f..2.5f, "%.1fx".format(rate)) { rate = it }
     LabeledSlider("Pitch", pitch, 0.5f..2f, "%.1fx".format(pitch)) { pitch = it }
-    Button({
+    BigButton({
         val s = speaker ?: return@Button
         val who = person ?: people.firstOrNull { it.language == (language ?: people.first().language) }?.id
         model.pause()
@@ -453,5 +451,5 @@ fun SaveTemplatePanel(app: AppModel, model: EditorModel) {
     var name by rememberSaveable { mutableStateOf("") }
     Note("Saves the timing, looks, effects, transitions, text and the app's own sounds. Your clips and your own music are not included.")
     OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), placeholder = { Text("Template name") }, singleLine = true)
-    Button({ app.saveTemplate(model.project, name); model.panel = null }, Modifier.fillMaxWidth().padding(top = 8.dp), enabled = name.isNotBlank()) { Text("Save template") }
+    BigButton({ app.saveTemplate(model.project, name); model.panel = null }, Modifier.fillMaxWidth().padding(top = 8.dp), enabled = name.isNotBlank()) { Text("Save template") }
 }

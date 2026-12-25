@@ -36,7 +36,9 @@ class Engine {
 
   // Adds the next frame, tightly packed I420. When `active` is false the region
   // is not covered in this frame, so its pixels are real and usable as sources.
-  void push(const uint8_t* i420, bool active);
+  // `guess` is the frame with the region already filled in on its own, as interleaved Y U V, or null. Once one has
+  // been given, the engine keeps to these pictures wherever other frames don't clearly show what was hidden.
+  void push(const uint8_t* i420, bool active, const uint8_t* guess = nullptr);
 
   // Signals that no more frames will be pushed.
   void finish();

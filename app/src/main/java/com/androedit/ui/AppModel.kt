@@ -179,6 +179,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Lets go of what was learnt about a video. Off the main thread, because a preview may still be using it. */
+    fun free(study: com.androedit.media.RegionRemover.Study) { viewModelScope.launch(Dispatchers.Default + kotlinx.coroutines.NonCancellable) { study.close() } }
+
     fun cancelRender() { job?.cancel(); render = null }
     fun dismissRender() { if (job?.isActive != true) render = null }
 }

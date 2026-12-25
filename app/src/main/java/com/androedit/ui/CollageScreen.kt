@@ -1,5 +1,16 @@
 package com.androedit.ui
 
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CropFree
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.material.icons.rounded.ZoomOut
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.selected
 import android.graphics.Bitmap
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.Canvas
@@ -16,14 +27,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -84,14 +92,15 @@ fun CollageScreen(app: AppModel, screen: Screen.Collage) {
         swap = null
     }
 
-    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
-        TopBar("Collage", { app.back() }) {
-            Button({
+    var tab by remember { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        StudioBar("Collage", { app.back() }) {
+            MainButton("Save", Modifier.padding(end = 8.dp).height(40.dp), enabled = pictures.any { it != null }) {
                 app.start("Saving the collage") {
                     val b = withContext(Dispatchers.Default) { CollageMaker.render(pictures.toList(), layouts[layout], cells.toList(), aspect, gap, corner, paper.toInt()) }
                     Finished(QuickTools.saveBitmap(context, b, "Collage"), Gallery.Kind.IMAGE)
                 }
-            }, Modifier.padding(horizontal = 8.dp), enabled = pictures.any { it != null }) { Text("Save") }
+            }
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
             val wide = maxWidth / maxHeight > aspect
@@ -121,28 +130,54 @@ fun CollageScreen(app: AppModel, screen: Screen.Collage) {
                 }
             }
         }
-        Column(Modifier.fillMaxWidth().background(Tone.bench).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (picked >= 0) Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Drag or pinch to reframe", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = Tone.muted)
-                TextButton(replace) { Text("Swap photo") }
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                layouts.forEachIndexed { i, l ->
-                    Canvas(
-                        Modifier.size(48.dp).clip(MaterialTheme.shapes.small).clickable { layout = i; picked = -1 }
-                            .border(if (i == layout) 2.dp else 1.dp, if (i == layout) Tone.pencil else Tone.line, MaterialTheme.shapes.small).padding(7.dp)
-                            .semantics { contentDescription = "Layout ${i + 1}" },
-                    ) {
-                        l.forEach { b -> drawRect(Tone.paper, Offset(b.left * size.width + 1.5f, b.top * size.height + 1.5f), Size(b.width * size.width - 3f, b.height * size.height - 3f)) }
+        Desk {
+            if (picked >= 0) Row(Modifier.fillMaxWidth().height(COLLAGE_DESK), verticalAlignment = Alignment.CenterVertically) {
+                DockTool(Icons.Rounded.PhotoLibrary, "Swap photo") { replace() }
+                DockTool(Icons.Rounded.ZoomIn, "Closer") { cells[picked] = cells[picked].let { it.copy(zoom = (it.zoom * 1.2f).coerceAtMost(5f)) } }
+                DockTool(Icons.Rounded.ZoomOut, "Further") { cells[picked] = cells[picked].let { it.copy(zoom = (it.zoom / 1.2f).coerceAtLeast(1f)) } }
+                DockTool(Icons.Rounded.Refresh, "Reset") { cells[picked] = CollageCell() }
+                DockTool(Icons.Rounded.Check, "Done") { picked = -1 }
+            } else {
+                Segments(listOf("Layout", "Shape", "Style"), tab, Modifier.fillMaxWidth()) { tab = it }
+                Box(Modifier.fillMaxWidth().height(COLLAGE_DESK - 48.dp), contentAlignment = Alignment.CenterStart) {
+                    when (tab) {
+                        0 -> Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            layouts.forEachIndexed { i, l ->
+                                Canvas(
+                                    Modifier.size(62.dp).clip(MaterialTheme.shapes.small).background(Tone.raised).clickable { layout = i; picked = -1 }
+                                        .border(if (i == layout) 2.dp else 0.dp, if (i == layout) Tone.pencil else Color.Transparent, MaterialTheme.shapes.small).padding(10.dp)
+                                        .semantics { contentDescription = "Layout ${i + 1}" },
+                                ) {
+                                    l.forEach { b -> drawRoundRect(if (i == layout) Tone.paper else Tone.muted, Offset(b.left * size.width + 2f, b.top * size.height + 2f), Size(b.width * size.width - 4f, b.height * size.height - 4f), CornerRadius(3.dp.toPx())) }
+                                }
+                            }
+                        }
+                        1 -> Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            listOf("1:1" to 1f, "4:5" to 0.8f, "9:16" to 9f / 16, "3:4" to 0.75f, "16:9" to 16f / 9, "4:3" to 4f / 3, "3:2" to 1.5f, "2:3" to 2f / 3, "2:1" to 2f).forEach { (n, a) -> RatioTile(n, a, aspect == a) { aspect = a } }
+                        }
+                        else -> Column {
+                            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                                LabeledSlider("Spacing", gap, 0f..0.12f, "${(gap * 1000).toInt()}", Modifier.weight(1f)) { gap = it }
+                                LabeledSlider("Corners", corner, 0f..0.2f, "${(corner * 1000).toInt()}", Modifier.weight(1f)) { corner = it }
+                            }
+                            Row(Modifier.horizontalScroll(rememberScrollState())) { PALETTE.forEach { (c, n) -> Swatch(c, paper == c, "Background: $n") { paper = c } } }
+                        }
                     }
                 }
             }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("1:1" to 1f, "4:5" to 0.8f, "9:16" to 9f / 16, "3:4" to 0.75f, "16:9" to 16f / 9, "4:3" to 4f / 3, "3:2" to 1.5f, "2:3" to 2f / 3, "2:1" to 2f).forEach { (n, a) -> Choice(n, aspect == a) { aspect = a } }
-            }
-            LabeledSlider("Spacing", gap, 0f..0.12f, "${(gap * 1000).toInt()}") { gap = it }
-            LabeledSlider("Corners", corner, 0f..0.2f, "${(corner * 1000).toInt()}") { corner = it }
-            Row(Modifier.horizontalScroll(rememberScrollState())) { PALETTE.forEach { (c, n) -> Swatch(c, paper == c, "Background: $n") { paper = c } } }
         }
     }
+}
+
+private val COLLAGE_DESK = 152.dp
+
+/** The shape itself, with its name underneath. */
+@Composable
+fun RatioTile(name: String, aspect: Float?, selected: Boolean, onClick: () -> Unit) = Column(
+    Modifier.width(60.dp).clip(MaterialTheme.shapes.medium).clickable(onClick = onClick).semantics { this.selected = selected }.padding(vertical = 7.dp),
+    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
+) {
+    val tint = if (selected) Tone.pencil else Tone.muted
+    if (aspect == null) Icon(Icons.Rounded.CropFree, null, Modifier.size(34.dp), tint = tint) else RatioMark(aspect, tint)
+    Text(name, style = MaterialTheme.typography.labelSmall, color = if (selected) Tone.paper else Tone.muted, maxLines = 1)
 }

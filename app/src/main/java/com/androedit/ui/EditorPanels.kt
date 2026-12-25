@@ -1,5 +1,11 @@
 package com.androedit.ui
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.RotateLeft
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.SwapVert
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
@@ -35,11 +41,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -95,7 +98,7 @@ private val OWN_SCROLL = setOf(Panel.STICKER, Panel.EFFECTS, Panel.FX_LAYER, Pan
 
 @Composable
 fun PanelHost(app: AppModel, model: EditorModel, panel: Panel) {
-    Column(Modifier.fillMaxWidth().background(Tone.bench).imePadding().padding(start = 12.dp, end = 4.dp, bottom = 8.dp)) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(Tone.bench).imePadding().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 8.dp)) {
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             when (panel) {
                 Panel.TEXT -> Tabs(TextTab.entries.map { it.label }, model.textTab.ordinal, Modifier.weight(1f)) { model.textTab = TextTab.entries[it] }
@@ -173,15 +176,13 @@ private fun framePicture(model: EditorModel, c: Clip?, intoMs: Long? = null): Bi
 private fun CutPanel(model: EditorModel) {
     var from by remember { mutableLongStateOf(-1L) }
     var to by remember { mutableLongStateOf(-1L) }
-    Text("Move the timeline to where the unwanted part starts and mark it. Then do the same for the end.", style = MaterialTheme.typography.bodyMedium, color = Tone.muted)
-    Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton({ from = model.positionMs }, Modifier.weight(1f)) { Text(if (from < 0) "Mark start" else "Start ${clock(from, true)}") }
-        OutlinedButton({ to = model.positionMs }, Modifier.weight(1f)) { Text(if (to < 0) "Mark end" else "End ${clock(to, true)}") }
+    val ok = from >= 0 && to - from >= 100
+    Note(if (from < 0) "Move the timeline to where the unwanted part starts." else if (to < 0) "Now move it to where that part ends." else if (!ok) "The end has to come after the start." else "Ready to cut.")
+    Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        QuietButton({ from = model.positionMs }, Modifier.weight(1f)) { Text(if (from < 0) "Mark start" else "Start ${clock(from, true)}") }
+        QuietButton({ to = model.positionMs }, Modifier.weight(1f)) { Text(if (to < 0) "Mark end" else "End ${clock(to, true)}") }
     }
-    Button(
-        { val at = from; model.edit { it.cutOut(from, to) }; model.panel = null; model.seek(at) },
-        Modifier.fillMaxWidth(), enabled = from >= 0 && to - from >= 100,
-    ) { Text(if (from >= 0 && to > from) "Cut out ${clock(to - from, true)}" else "Cut out") }
+    BigButton({ val at = from; model.edit { it.cutOut(from, to) }; model.panel = null; model.seek(at) }, Modifier.fillMaxWidth(), enabled = ok) { Text(if (ok) "Cut out ${clock(to - from, true)}" else "Cut out") }
 }
 
 @Composable
@@ -222,25 +223,29 @@ private fun VoiceChoices(voice: VoiceFx, vocals: Vocals, onVoice: (VoiceFx) -> U
 @Composable
 private fun VolumePanel(model: EditorModel) {
     val c = model.clip ?: return
-    LabeledSlider("Volume", c.volume, 0f..4f, percent(c.volume)) { v -> model.clipEdit("volume") { it.copy(volume = v) } }
-    LabeledSlider("Less noise", c.denoise, 0f..1f, if (c.denoise == 0f) "Off" else percent(c.denoise)) { v -> model.clipEdit("denoise") { it.copy(denoise = v) } }
-    Chips {
-        Choice("Mute", c.volume == 0f) { model.clipEdit { it.copy(volume = if (it.volume == 0f) 1f else 0f) } }
-        Choice("Use for all clips", false) { model.edit { p -> p.copy(clips = p.clips.map { it.copy(volume = c.volume, denoise = c.denoise, voice = c.voice, vocals = c.vocals) }) } }
-    }
-    VoiceChoices(c.voice, c.vocals, { v -> model.clipEdit { it.copy(voice = v) } }, { v -> model.clipEdit { it.copy(vocals = v) } })
-    Note("Less noise keeps speech and takes out hum, fans and traffic. It weakens music.")
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    Segments(listOf("Level", "Voice"), tab, Modifier.fillMaxWidth()) { tab = it }
+    if (tab == 0) {
+        LabeledSlider("Volume", c.volume, 0f..4f, percent(c.volume), Modifier.padding(top = 8.dp)) { v -> model.clipEdit("volume") { it.copy(volume = v) } }
+        LabeledSlider("Less noise", c.denoise, 0f..1f, if (c.denoise == 0f) "Off" else percent(c.denoise)) { v -> model.clipEdit("denoise") { it.copy(denoise = v) } }
+        if (c.denoise > 0) Note("Best for speech. It weakens music.")
+        Toggle("Mute", c.volume == 0f) { off -> model.clipEdit { it.copy(volume = if (off) 0f else 1f) } }
+    } else VoiceChoices(c.voice, c.vocals, { v -> model.clipEdit { it.copy(voice = v) } }, { v -> model.clipEdit { it.copy(vocals = v) } })
+    if (model.project.clips.size > 1) Chips { Choice("Use for all clips", false) { model.edit { p -> p.copy(clips = p.clips.map { it.copy(volume = c.volume, denoise = c.denoise, voice = c.voice, vocals = c.vocals) }) } } }
 }
 
 @Composable
 private fun TurnPanel(model: EditorModel) {
     val c = model.clip ?: return
-    Chips {
-        Choice("Turn left", false) { model.clipEdit { it.copy(rotation = (it.rotation + 270) % 360) } }
-        Choice("Turn right", false) { model.clipEdit { it.copy(rotation = (it.rotation + 90) % 360) } }
-        Choice("Flip sideways", c.flipH) { model.clipEdit { it.copy(flipH = !it.flipH) } }
-        Choice("Flip upside down", c.flipV) { model.clipEdit { it.copy(flipV = !it.flipV) } }
-    }
+    TurnDock(c.flipH, c.flipV, { by -> model.clipEdit { it.copy(rotation = (it.rotation + by + 360) % 360) } }, { model.clipEdit { it.copy(flipH = !it.flipH) } }, { model.clipEdit { it.copy(flipV = !it.flipV) } })
+}
+
+@Composable
+fun TurnDock(flipH: Boolean, flipV: Boolean, onTurn: (Int) -> Unit, onFlip: () -> Unit, onFlipV: () -> Unit) = Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+    DockTool(Icons.AutoMirrored.Rounded.RotateLeft, "Left") { onTurn(-90) }
+    DockTool(Icons.AutoMirrored.Rounded.RotateRight, "Right") { onTurn(90) }
+    DockTool(Icons.Rounded.SwapHoriz, "Mirror", flipH, onClick = onFlip)
+    DockTool(Icons.Rounded.SwapVert, "Upside down", flipV, onClick = onFlipV)
 }
 
 @Composable
@@ -420,19 +425,16 @@ private fun StickerPanel(model: EditorModel) = StickerGrid { s ->
 @Composable
 private fun CoverPanel(model: EditorModel) {
     val l = model.layer ?: return
-    Chips {
-        Choice("Blur", !l.pixelate && l.solid == 0L) { model.layerEdit { it.copy(pixelate = false, solid = 0) } }
-        Choice("Pixelate", l.pixelate && l.solid == 0L) { model.layerEdit { it.copy(pixelate = true, solid = 0) } }
-        Choice("Colour", l.solid != 0L) { model.layerEdit { it.copy(solid = 0xFF17181C) } }
-        Choice("Box", !l.round) { model.layerEdit { it.copy(round = false) } }
-        Choice("Oval", l.round) { model.layerEdit { it.copy(round = true) } }
+    Segments(listOf("Blur", "Pixelate", "Colour"), if (l.solid != 0L) 2 else if (l.pixelate) 1 else 0, Modifier.fillMaxWidth()) { i ->
+        model.layerEdit { it.copy(pixelate = i == 1, solid = if (i == 2) 0xFF17181C else 0) }
     }
+    Segments(listOf("Box", "Oval"), if (l.round) 1 else 0, Modifier.fillMaxWidth().padding(top = 10.dp)) { i -> model.layerEdit { it.copy(round = i == 1) } }
     if (l.solid != 0L) ColourRow("Colour", l.solid, false) { v -> model.layerEdit { it.copy(solid = v) } }
-    if (l.keys.isEmpty()) {
-        LabeledSlider("Width", l.coverW, 0.03f..1f, percent(l.coverW)) { v -> model.layerEdit("cover") { it.copy(coverW = v) } }
-        LabeledSlider("Height", l.coverH, 0.03f..1f, percent(l.coverH)) { v -> model.layerEdit("cover") { it.copy(coverH = v) } }
+    if (l.keys.isEmpty()) Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        LabeledSlider("Width", l.coverW, 0.03f..1f, percent(l.coverW), Modifier.weight(1f)) { v -> model.layerEdit("cover") { it.copy(coverW = v) } }
+        LabeledSlider("Height", l.coverH, 0.03f..1f, percent(l.coverH), Modifier.weight(1f)) { v -> model.layerEdit("cover") { it.copy(coverH = v) } }
     }
-    Note("Drag it into place and pinch to resize. Follow keeps it on something that moves.")
+    Note("Drag it into place and pinch to resize.")
 }
 
 @Composable
@@ -443,19 +445,16 @@ private fun SoundPanel(model: EditorModel) {
     when (tab) {
         0 -> {
             LabeledSlider("Volume", s.volume, 0f..4f, percent(s.volume)) { v -> model.soundEdit("volume") { it.copy(volume = v) } }
-            LabeledSlider("Fade in", s.fadeInMs / 1000f, 0f..10f, "%.1fs".format(s.fadeInMs / 1000f)) { v -> model.soundEdit("fade") { it.copy(fadeInMs = (v * 10).roundToInt() * 100L) } }
+            LabeledSlider("Fade in", s.fadeInMs / 1000f, 0f..10f, "%.1f s".format(s.fadeInMs / 1000f)) { v -> model.soundEdit("fade") { it.copy(fadeInMs = (v * 10).roundToInt() * 100L) } }
             LabeledSlider("Fade out", s.fadeOutMs / 1000f, 0f..10f, "%.1fs".format(s.fadeOutMs / 1000f)) { v -> model.soundEdit("fade") { it.copy(fadeOutMs = (v * 10).roundToInt() * 100L) } }
             if (!s.loop) LabeledSlider("Less noise", s.denoise, 0f..1f, if (s.denoise == 0f) "Off" else percent(s.denoise)) { v -> model.soundEdit("denoise") { it.copy(denoise = v) } }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Repeat until the video ends", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = Tone.muted)
-                Switch(s.loop, { v -> model.soundEdit { it.copy(loop = v) } })
-            }
+            Toggle("Repeat until the video ends", s.loop) { v -> model.soundEdit { it.copy(loop = v) } }
         }
         1 -> VoiceChoices(s.voice, s.vocals, { v -> model.soundEdit { it.copy(voice = v) } }, { v -> model.soundEdit { it.copy(vocals = v) } })
         else -> {
             if (s.beats.isEmpty()) {
                 Note("Finds the beat in this music and marks it on the timeline. Clips, text and effects then snap to it.")
-                Button({ model.findBeats() }, Modifier.fillMaxWidth(), enabled = model.busy == null) { Text(model.busy ?: "Find the beats") }
+                BigButton({ model.findBeats() }, Modifier.fillMaxWidth(), enabled = model.busy == null) { Text(model.busy ?: "Find the beats") }
             } else {
                 Text("${Beats.tempo(s.beats)} beats a minute, ${s.beats.size} beats marked", style = MaterialTheme.typography.bodyMedium.tabular)
                 Label("Trim clips so they change on the beat")
@@ -508,7 +507,7 @@ private fun VoicePanel(model: EditorModel) {
         if (recorder == null) "Recording starts at ${clock(model.positionMs, true)}, and the video plays along." else "Recording ${clock(elapsed, true)}",
         Modifier.padding(bottom = 10.dp), style = MaterialTheme.typography.bodyMedium.tabular, color = Tone.muted,
     )
-    Button({
+    BigButton({
         if (recorder != null) stop(true) else {
             val f = File(File(context.filesDir, "clips").apply { mkdirs() }, "voice_${System.currentTimeMillis()}.m4a")
             @Suppress("DEPRECATION")
@@ -553,16 +552,22 @@ fun CropEditor(model: EditorModel, modifier: Modifier) {
         val p = picture
         if (p == null) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         else CropBox(p, box, ratio, Modifier.weight(1f).fillMaxWidth()) { box = it }
-        Column(Modifier.background(Tone.bench).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Chips {
-                CROP_RATIOS.forEach { (label, r) ->
-                    Choice(label, ratio == r) { ratio = r; if (r != null && p != null) box = centredBox(p.width.toFloat() / p.height, r) }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({ ratio = null; box = com.androedit.model.Box() }, Modifier.weight(1f)) { Text("Reset") }
-                Button({ model.clipEdit { it.copy(crop = box) }; model.panel = null }, Modifier.weight(1f)) { Text("Apply crop") }
-            }
-        }
+        CropDesk(p, ratio, box, { r, b -> ratio = r; box = b }, { model.panel = null }) { model.clipEdit { it.copy(crop = box) }; model.panel = null }
+    }
+}
+
+/** Shapes to crop to, drawn as they are, and the two ways to leave. */
+@Composable
+fun CropDesk(p: Bitmap?, ratio: Float?, box: com.androedit.model.Box, onPick: (Float?, com.androedit.model.Box) -> Unit, onCancel: () -> Unit, onApply: () -> Unit) = Desk {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Crop", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+        TextButton({ onPick(null, com.androedit.model.Box()) }, enabled = box != com.androedit.model.Box()) { Text("Reset") }
+    }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+        CROP_RATIOS.forEach { (label, r) -> RatioTile(label, r, ratio == r) { onPick(r, if (r != null && p != null) centredBox(p.width.toFloat() / p.height, r) else box) } }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        MainButton("Cancel", Modifier.weight(1f), quiet = true, onClick = onCancel)
+        MainButton("Apply crop", Modifier.weight(1.3f), onClick = onApply)
     }
 }

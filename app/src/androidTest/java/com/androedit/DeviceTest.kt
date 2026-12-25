@@ -136,6 +136,122 @@ class DeviceTest {
         }
     }
 
+    /** A dancer: a body that sways and arms that swing, in front of a still wall. A logo sits right on top, in the middle. */
+    private fun dancer(x: Int, y: Int, t: Int): Int {
+        val a = t * 0.16
+        val cx = 320 + 34 * sin(a)
+        val lean = 0.12 * sin(a * 0.7)
+        val bx = x - cx - (y - 190) * lean
+        val by = y - 190.0
+        val body = bx * bx / (46.0 * 46) + by * by / (120.0 * 120) < 1
+        val arm = kotlin.math.abs(by + 20 - bx * sin(a * 1.3)) < 13 && kotlin.math.abs(bx) < 130
+        val head = bx * bx + (by + 140) * (by + 140) < 26 * 26
+        val v = when {
+            head -> 196 + 8 * sin(bx * 0.3)
+            body -> 92 + 30 * sin(bx * 0.22) + 14 * sin(by * 0.35)
+            arm -> 186 + 10 * sin(bx * 0.18)
+            else -> 142 + 16 * sin(x * 0.035) + 9 * sin(y * 0.05 + x * 0.11)
+        }
+        return v.toInt().coerceIn(16, 235)
+    }
+    private fun isMiddle(x: Int, y: Int) = x in 246 until 394 && y in 168 until 200 && ((x - 246) / 9 % 2 == 0 || y in 181 until 187)
+
+    private fun dance(name: String, frames: Int, black: Int): Uri {
+        val out = File(context.cacheDir, name)
+        val f = ByteBuffer.allocateDirect(w * h * 3 / 2)
+        FrameWriter(context, out, w, h, 0, 8_000_000, 30f, null, null).use { writer ->
+            for (t in 0 until frames) {
+                f.clear()
+                for (y in 0 until h) for (x in 0 until w) f.put((if (t < black) 16 else if (isMiddle(x, y)) 235 else dancer(x, y, t)).toByte())
+                while (f.hasRemaining()) f.put(128.toByte())
+                writer.write(f, t * 33_333L)
+            }
+            writer.finish()
+        }
+        return Uri.fromFile(out)
+    }
+
+    /** Painted loosely by hand, over a mark that never leaves the dancer. Both speeds have to cope. */
+    @Test fun removesALogoFromADancer() = runBlocking {
+        val source = dance("dance.mp4", 90, 0)
+        val mask = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        Canvas(mask).drawRoundRect(228f, 150f, 412f, 218f, 20f, 20f, Paint().apply { color = Color.WHITE })
+        var began = System.currentTimeMillis()
+        RegionRemover.study(context, source, listOf(RegionRemover.Mark(mask))).use { study ->
+            println("AndroEdit: studied in ${System.currentTimeMillis() - began} ms, exact ${study.exact}, see-through ${study.seeThrough}")
+            assertEquals("the exact shape is found inside the loose paint", 1 to 1, study.exact)
+            began = System.currentTimeMillis()
+            val (_, after) = study.preview(1_500)!!
+            println("AndroEdit: preview in ${System.currentTimeMillis() - began} ms")
+            assertEquals(w, after.width)
+            for (fast in listOf(false, true)) {
+                began = System.currentTimeMillis()
+                val out = RegionRemover.video(study, fast) {}.file
+                val took = System.currentTimeMillis() - began
+                FrameReader(context, Uri.fromFile(out)).use { r ->
+                    val f = ByteBuffer.allocateDirect(r.frameBytes)
+                    var n = 0; var err = 0.0; var count = 0; var left = 0
+                    while (r.read(f) >= 0) {
+                        for (y in 164 until 204) for (x in 242 until 398) {
+                            val v = f.get(y * w + x).toInt() and 255
+                            val d = v - dancer(x, y, n)
+                            err += d * d; count++
+                            if (isMiddle(x, y) && v > 222) left++
+                        }
+                        n++
+                    }
+                    val psnr = 10 * log10(255.0 * 255 / (err / count))
+                    println("AndroEdit: dancer fast=$fast %.1f dB, $left bright pixels left, $took ms for $n frames".format(psnr))
+                    assertEquals(90, n)
+                    assertTrue("got $psnr dB", psnr > 22)
+                    assertTrue("$left pixels of the logo are left", left < count / 500)
+                }
+            }
+        }
+    }
+
+    /** A mark that travels is followed, and a video that starts in the dark opens on a frame you can see. */
+    @Test fun movingMarksAndDarkStarts() = runBlocking {
+        val dark = dance("dark.mp4", 75, 24)
+        val (at, picture) = RegionRemover.firstPicture(context, dark, MediaProbe.video(context, dark).durationMs)!!
+        println("AndroEdit: first useful frame at $at ms")
+        assertTrue(at > 0 && !RegionRemover.isBlank(picture))
+
+        // A bright disc crosses a still wall.
+        fun cx(t: Int) = 150 + t * 5
+        fun wall(x: Int, y: Int) = (120 + 26 * sin(x * 0.05) + 20 * sin(y * 0.07 + x * 0.02)).toInt()
+        val out = File(context.cacheDir, "disc.mp4")
+        val f = ByteBuffer.allocateDirect(w * h * 3 / 2)
+        FrameWriter(context, out, w, h, 0, 8_000_000, 30f, null, null).use { writer ->
+            for (t in 0 until 60) {
+                f.clear()
+                for (y in 0 until h) for (x in 0 until w) { val d = (x - cx(t)) * (x - cx(t)) + (y - 180) * (y - 180); f.put((if (d < 22 * 22) (if ((x - cx(t)) / 6 % 2 == 0) 225 else 60) else wall(x, y)).toByte()) }
+                while (f.hasRemaining()) f.put(128.toByte())
+                writer.write(f, t * 33_333L)
+            }
+            writer.finish()
+        }
+        val source = Uri.fromFile(out)
+        val box = com.androedit.model.CoverKey(0, cx(0) / 640f, 0.5f, 52f / 640, 52f / 360)
+        val path = com.androedit.media.MotionTools.followIn(context, source, box, 0, 0L..2_000L) {}
+        println("AndroEdit: followed from %.2f to %.2f".format(path.first().x, path.last().x))
+        assertEquals(cx(59) / 640f, path.last().x, 0.03f)
+        val mask = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        Canvas(mask).drawCircle(cx(0).toFloat(), 180f, 29f, Paint().apply { color = Color.WHITE })
+        val cleaned = RegionRemover.study(context, source, listOf(RegionRemover.Mark(mask, whole = true, path = path))).use { RegionRemover.video(it, false) {}.file }
+        FrameReader(context, Uri.fromFile(cleaned)).use { r ->
+            val g = ByteBuffer.allocateDirect(r.frameBytes)
+            var n = 0; var err = 0.0; var count = 0
+            while (r.read(g) >= 0) {
+                for (y in 156 until 204) for (x in cx(n) - 24 until cx(n) + 24) { val d = (g.get(y * w + x).toInt() and 255) - wall(x, y); err += d * d; count++ }
+                n++
+            }
+            val psnr = 10 * log10(255.0 * 255 / (err / count))
+            println("AndroEdit: moving object %.1f dB".format(psnr))
+            assertTrue("got $psnr dB", psnr > 26)
+        }
+    }
+
     @Test fun exportsAFullProject() = runBlocking {
         val uri = video("a.mp4", 60, logo = false)
         val a = MediaProbe.clip(context, uri)

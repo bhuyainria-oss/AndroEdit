@@ -1,6 +1,27 @@
 package com.androedit.ui
 
 import android.view.TextureView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.setProgress
+import kotlin.math.abs
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,15 +46,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -97,7 +113,7 @@ fun TopBar(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -
 @Composable
 fun ToolButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, tint: Color = Tone.paper, enabled: Boolean = true, onClick: () -> Unit) {
     Column(
-        modifier.widthIn(min = 68.dp).clip(MaterialTheme.shapes.medium).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 6.dp, vertical = 9.dp),
+        modifier.widthIn(min = 66.dp).clip(MaterialTheme.shapes.medium).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 6.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
@@ -107,32 +123,89 @@ fun ToolButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, 
     }
 }
 
+/**
+ * One setting. The name and value sit above a slim track. Tap to jump, drag from anywhere for fine control, double-tap to reset.
+ * A setting that goes both ways fills from its middle.
+ */
 @Composable
 fun LabeledSlider(
     label: String, value: Float, range: ClosedFloatingPointRange<Float>, show: String,
     modifier: Modifier = Modifier, onDone: () -> Unit = {}, onChange: (Float) -> Unit,
 ) {
-    Row(modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.width(92.dp), style = MaterialTheme.typography.labelMedium, color = Tone.muted, maxLines = 1)
-        Slider(
-            value.coerceIn(range.start, range.endInclusive), onChange, Modifier.weight(1f).semantics { contentDescription = label },
-            valueRange = range, onValueChangeFinished = onDone,
-            colors = SliderDefaults.colors(inactiveTrackColor = Tone.line),
-        )
-        Text(show, Modifier.width(52.dp), style = MaterialTheme.typography.labelMedium.tabular, textAlign = TextAlign.End, maxLines = 1)
+    Column(modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = Tone.muted, maxLines = 1)
+            Text(show, style = MaterialTheme.typography.labelMedium.tabular, maxLines = 1)
+        }
+        Track(label, value, range, Modifier.fillMaxWidth(), onDone, onChange)
+    }
+}
+
+@Composable
+fun Track(label: String, value: Float, range: ClosedFloatingPointRange<Float>, modifier: Modifier = Modifier, onDone: () -> Unit = {}, onChange: (Float) -> Unit) {
+    val now by rememberUpdatedState(value.coerceIn(range.start, range.endInclusive))
+    val send by rememberUpdatedState(onChange)
+    val done by rememberUpdatedState(onDone)
+    val haptic = LocalHapticFeedback.current
+    var held by remember { mutableStateOf(false) }
+    val first = remember(label) { value }
+    val span = range.endInclusive - range.start
+    val both = range.start < 0 && range.endInclusive > 0
+    val rest = if (both) 0f else first
+    val grow by animateFloatAsState(if (held) 1f else 0f, label = "thumb")
+    Canvas(
+        modifier.height(34.dp).semantics {
+            contentDescription = label
+            progressBarRangeInfo = ProgressBarRangeInfo(now, range)
+            setProgress { v -> send(v.coerceIn(range.start, range.endInclusive)); done(); true }
+        }
+            .pointerInput(range) {
+                val inset = 11.dp.toPx()
+                detectTapGestures(
+                    onDoubleTap = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); send(rest); done() },
+                    onTap = { o -> send(range.start + ((o.x - inset) / (size.width - 2 * inset)).coerceIn(0f, 1f) * span); done() },
+                )
+            }
+            .pointerInput(range) {
+                val inset = 11.dp.toPx()
+                var raw = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { o ->
+                        held = true
+                        // Grabbing the thumb moves it from where it is; grabbing elsewhere brings it to the finger.
+                        val at = inset + (now - range.start) / span * (size.width - 2 * inset)
+                        raw = if (abs(o.x - at) < 40.dp.toPx()) now else range.start + ((o.x - inset) / (size.width - 2 * inset)).coerceIn(0f, 1f) * span
+                    },
+                    onDragEnd = { held = false; done() }, onDragCancel = { held = false; done() },
+                ) { c, dx ->
+                    c.consume()
+                    val before = now
+                    raw = (raw + dx / (size.width - 2 * inset) * span).coerceIn(range.start, range.endInclusive)
+                    if ((both && before * raw < 0) || (raw == range.start && before != raw) || (raw == range.endInclusive && before != raw)) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    send(raw)
+                }
+            },
+    ) {
+        val inset = 11.dp.toPx()
+        val w = size.width - 2 * inset
+        val y = size.height / 2
+        val x = inset + (now - range.start) / span * w
+        val from = if (both) inset + (0 - range.start) / span * w else inset
+        drawLine(Tone.line, Offset(inset, y), Offset(inset + w, y), 4.dp.toPx(), StrokeCap.Round)
+        if (abs(x - from) > 1) drawLine(Tone.pencil, Offset(from, y), Offset(x, y), 4.dp.toPx(), StrokeCap.Round)
+        if (both) drawCircle(if (now == 0f) Tone.pencil else Tone.muted, 3.dp.toPx(), Offset(from, y))
+        if (grow > 0) drawCircle(Tone.pencil.copy(alpha = 0.22f * grow), (10 + 6 * grow).dp.toPx(), Offset(x, y))
+        drawCircle(Tone.paper, (8.5f + 1.5f * grow).dp.toPx(), Offset(x, y))
     }
 }
 
 @Composable
 fun Choice(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    FilterChip(
-        selected, onClick, { Text(label, maxLines = 1) }, modifier,
-        colors = FilterChipDefaults.filterChipColors(
-            containerColor = Color.Transparent, labelColor = Tone.paper,
-            selectedContainerColor = Tone.paper, selectedLabelColor = Tone.ink,
-        ),
-        border = FilterChipDefaults.filterChipBorder(true, selected, borderColor = Tone.line),
-    )
+    val back by animateColorAsState(if (selected) Tone.paper else Tone.raised, label = "chip")
+    Box(
+        modifier.height(34.dp).clip(CircleShape).background(back).clickable(onClick = onClick).semantics { this.selected = selected }.padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, style = MaterialTheme.typography.labelMedium, color = if (selected) Tone.ink else Tone.paper, maxLines = 1) }
 }
 
 @Composable
@@ -167,44 +240,53 @@ fun Thumb(uri: String, ms: Long, modifier: Modifier = Modifier, isImage: Boolean
     }
 }
 
-/** Plays one file with a play button and a seek bar. */
+/** One file being played: where it is, how long it is, and the two things you can do with it. */
+class Playback(val player: ExoPlayer) {
+    var aspect by mutableFloatStateOf(16f / 9f)
+    var playing by mutableStateOf(false)
+    var position by mutableLongStateOf(0)
+    var length by mutableLongStateOf(1)
+    fun toggle() { if (playing) player.pause() else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0); player.play() } }
+    fun seek(ms: Long) { player.pause(); player.seekTo(ms); position = ms }
+}
+
 @Composable
-fun VideoBox(uri: Uri, modifier: Modifier = Modifier, onPosition: (Long) -> Unit = {}, seekTo: Long? = null) {
+fun rememberPlayback(uri: Uri): Playback {
     val context = LocalContext.current
-    var aspect by remember(uri) { mutableStateOf(16f / 9f) }
-    var playing by remember(uri) { mutableStateOf(false) }
-    var position by remember(uri) { mutableLongStateOf(0) }
-    var length by remember(uri) { mutableLongStateOf(1) }
-    val player = remember(uri) {
-        ExoPlayer.Builder(context).build().apply { setMediaItem(MediaItem.fromUri(uri)); prepare() }
+    val p = remember(uri) { Playback(ExoPlayer.Builder(context).build().apply { setMediaItem(MediaItem.fromUri(uri)); prepare() }) }
+    DisposableEffect(p) {
+        p.player.addListener(object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: VideoSize) { if (videoSize.height > 0) p.aspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height }
+            override fun onIsPlayingChanged(isPlaying: Boolean) { p.playing = isPlaying }
+            override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_READY) p.length = maxOf(1, p.player.duration) }
+        })
+        onDispose { p.player.release() }
     }
-    DisposableEffect(player) {
-        val l = object : Player.Listener {
-            override fun onVideoSizeChanged(videoSize: VideoSize) {
-                if (videoSize.height > 0) aspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
-            }
-            override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
-            override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_READY) length = maxOf(1, player.duration) }
+    LaunchedEffect(p, p.playing) { while (p.playing) { p.position = p.player.currentPosition; delay(33) } }
+    return p
+}
+
+/** The picture, with nothing on it but a play button while it stands still. Tap anywhere to play or pause. */
+@Composable
+fun PlayStage(p: Playback, modifier: Modifier = Modifier, beforePlay: () -> Unit = {}) {
+    Box(modifier.clickable(remember { MutableInteractionSource() }, null, onClickLabel = if (p.playing) "Pause" else "Play") { if (!p.playing) beforePlay(); p.toggle() }, contentAlignment = Alignment.Center) {
+        AndroidView({ TextureView(it) }, Modifier.aspectRatio(p.aspect.coerceIn(0.2f, 5f)), update = { p.player.setVideoTextureView(it) })
+        AnimatedVisibility(!p.playing, enter = fadeIn(), exit = fadeOut()) {
+            Box(Modifier.size(64.dp).clip(CircleShape).background(Tone.ink.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.PlayArrow, "Play", Modifier.size(38.dp)) }
         }
-        player.addListener(l)
-        onDispose { player.release() }
     }
-    LaunchedEffect(player, playing) { while (playing) { position = player.currentPosition; onPosition(position); delay(50) } }
-    LaunchedEffect(seekTo) { if (seekTo != null) { player.pause(); player.seekTo(seekTo); position = seekTo } }
+}
+
+/** Plays one file with a simple progress line. */
+@Composable
+fun VideoBox(uri: Uri, modifier: Modifier = Modifier) {
+    val p = rememberPlayback(uri)
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            AndroidView({ TextureView(it) }, Modifier.aspectRatio(aspect.coerceIn(0.2f, 5f)), update = { player.setVideoTextureView(it) })
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({
-                if (playing) player.pause() else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0); player.play() }
-            }) { Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play") }
-            Slider(
-                position.toFloat().coerceIn(0f, length.toFloat()), { position = it.toLong(); player.seekTo(position); onPosition(position) },
-                Modifier.weight(1f).semantics { contentDescription = "Position" }, valueRange = 0f..length.toFloat(),
-                colors = SliderDefaults.colors(inactiveTrackColor = Tone.line),
-            )
-            Text(clock(position), Modifier.width(52.dp), style = MaterialTheme.typography.labelMedium.tabular, textAlign = TextAlign.End)
+        PlayStage(p, Modifier.weight(1f).fillMaxWidth())
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(clock(p.position), style = MaterialTheme.typography.labelMedium.tabular)
+            Track("Position", p.position.toFloat(), 0f..p.length.toFloat(), Modifier.weight(1f).padding(horizontal = 8.dp)) { p.seek(it.toLong()) }
+            Text(clock(p.length), style = MaterialTheme.typography.labelMedium.tabular, color = Tone.muted)
         }
     }
 }

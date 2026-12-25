@@ -1,5 +1,8 @@
 package com.androedit.ui
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import android.graphics.Bitmap
 import android.graphics.Canvas as BitmapCanvas
 import android.graphics.Matrix
@@ -7,6 +10,7 @@ import android.graphics.Paint
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -34,7 +38,6 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Undo
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -122,7 +125,7 @@ fun PhotoScreen(app: AppModel, screen: Screen.Photo) {
     val undo = remember { mutableStateListOf<PhotoEdit>() }
     var tool by remember { mutableStateOf<PhotoTool?>(null) }
     var picked by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    var working by remember { mutableStateOf(false) }
     var lastKey by remember { mutableStateOf<String?>(null) }
     var adjustTab by remember { mutableIntStateOf(0) }
     var textTab by remember { mutableIntStateOf(0) }
@@ -144,56 +147,68 @@ fun PhotoScreen(app: AppModel, screen: Screen.Photo) {
     val e = edit
     val shown by produceState<Bitmap?>(null, e?.copy(layers = emptyList())) { value = e?.let { withContext(Dispatchers.Default) { it.flat() } } }
 
-    Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
-        TopBar("Edit photo", { app.back() }) {
-            IconButton({ edit = undo.removeAt(undo.lastIndex); lastKey = null }, enabled = undo.isNotEmpty() && !busy) { Icon(Icons.Rounded.Undo, "Undo") }
-            Button({
-                val now = edit ?: return@Button
+    var original by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().imePadding()) {
+        if (tool != PhotoTool.CLEAN) StudioBar("Edit photo", { app.back() }) {
+            IconButton({ edit = undo.removeAt(undo.lastIndex); lastKey = null }, enabled = undo.isNotEmpty()) { Icon(Icons.Rounded.Undo, "Undo") }
+            MainButton("Save", Modifier.padding(end = 8.dp).height(40.dp), enabled = e != null) {
+                val now = edit ?: return@MainButton
                 app.start("Saving the photo") {
                     val out = withContext(Dispatchers.Default) {
                         now.flat().also { painter.draw(BitmapCanvas(it), it.width.toFloat(), it.height.toFloat(), now.layers, 0, animate = false) }
                     }
                     Finished(QuickTools.saveBitmap(context, out, "Photo"), Gallery.Kind.IMAGE)
                 }
-            }, Modifier.padding(horizontal = 8.dp), enabled = e != null && !busy) { Text("Save") }
+            }
         }
-        if (e == null || busy) { Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }; return@Column }
+        if (e == null) { Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }; return@Column }
 
         when (tool) {
             PhotoTool.CROP -> {
                 var ratio by remember { mutableStateOf<Float?>(null) }
                 var box by remember { mutableStateOf(e.crop) }
                 CropBox(e.base, box, ratio, Modifier.weight(1f).fillMaxWidth()) { box = it }
-                Column(Modifier.background(Tone.bench).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CROP_RATIOS.forEach { (n, r) -> Choice(n, ratio == r) { ratio = r; if (r != null) box = centredBox(e.base.width.toFloat() / e.base.height, r) } }
-                    }
-                    Button({ change { it.copy(crop = box) }; tool = null }, Modifier.fillMaxWidth()) { Text("Apply crop") }
-                }
+                CropDesk(e.base, ratio, box, { r, b -> ratio = r; box = b }, { tool = null }) { change { it.copy(crop = box) }; tool = null }
             }
             PhotoTool.CLEAN -> {
-                val strokes = remember { mutableStateListOf<MaskStroke>() }
+                val strokes = remember { MaskStrokes() }
                 var brushTool by remember { mutableStateOf(MaskTool.BRUSH) }
-                var brush by remember { mutableFloatStateOf(0.05f) }
-                MaskPad(e.base, strokes, brushTool, brush, Modifier.weight(1f).fillMaxWidth()) { strokes += it }
-                Column(Modifier.background(Tone.bench).padding(16.dp)) {
-                    MaskTools(brushTool, brush, strokes, { brushTool = it }, { brush = it })
-                    Button({
-                        busy = true
-                        val mask = drawMask(strokes.toList(), e.base.width, e.base.height)
-                        scope.launch {
-                            try {
-                                val done = RegionRemover.photo(e.base, mask)
-                                change { it.copy(base = done) }
-                                tool = null
-                            } catch (x: IllegalStateException) { app.message = "That area is too large to clean." } finally { busy = false }
+                var brush by remember { mutableFloatStateOf(0.06f) }
+                var before by remember { mutableStateOf<Bitmap?>(null) }
+                var peek by remember { mutableStateOf(false) }
+                StudioBar("Clean up", { tool = null }) { UndoRedo(strokes) }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    MaskPad(before?.takeIf { peek } ?: e.base, strokes.list, brushTool, brush, Modifier.fillMaxSize(), if (strokes.canUndo) null else if (before == null) "Paint over what you want gone. Two fingers zoom." else "Anything else? Paint over it.", { brush = it }) { strokes.add(it) }
+                    if (before != null) CompareButton(Modifier.align(Alignment.TopEnd).padding(12.dp)) { peek = it }
+                    if (working) Box(Modifier.fillMaxSize().background(Tone.ink.copy(alpha = 0.6f)).clickable(enabled = false) {}, contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                }
+                Desk {
+                    MaskDock(brushTool) { brushTool = it }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MainButton("Done", Modifier.weight(1f), quiet = true) { tool = null }
+                        MainButton("Remove it", Modifier.weight(1.3f), enabled = strokes.hasArea && !working) {
+                            working = true
+                            val was = e.base
+                            scope.launch {
+                                try {
+                                    val mask = withContext(Dispatchers.Default) { drawMask(strokes.list.toList(), was.width, was.height) }
+                                    val done = RegionRemover.photo(context, was, mask)
+                                    change { it.copy(base = done) }
+                                    if (before == null) before = was
+                                    strokes.clear()
+                                } catch (x: IllegalStateException) { app.message = "That area is too large to clean." } finally { working = false }
+                            }
                         }
-                    }, Modifier.fillMaxWidth().padding(top = 8.dp), enabled = strokes.any { it.tool != MaskTool.ERASE }) { Text("Remove it") }
+                    }
                 }
             }
             else -> {
-                PhotoStage(shown, e, painter, picked, Modifier.weight(1f).fillMaxWidth(), { picked = it; if (it == null) tool = null }) { f -> layer("place", f) }
-                Column(Modifier.fillMaxWidth().background(Tone.bench)) {
+                val start = undo.firstOrNull()?.base ?: e.base
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    PhotoStage(if (original) start else shown, if (original) e.copy(layers = emptyList()) else e, painter, if (original) null else picked, Modifier.fillMaxSize(), { picked = it; if (it == null) tool = null }) { f -> layer("place", f) }
+                    if (undo.isNotEmpty()) CompareButton(Modifier.align(Alignment.BottomEnd).padding(12.dp)) { original = it }
+                }
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(Tone.bench).navigationBarsPadding()) {
                     val current = e.layers.find { it.id == picked }
                     if (tool != null) Column(Modifier.heightIn(max = 290.dp).verticalScroll(rememberScrollState(), enabled = tool != PhotoTool.STICKER && !(tool == PhotoTool.TEXT && textTab == 1)).padding(horizontal = 16.dp, vertical = 8.dp)) {
                         Box(Modifier.align(Alignment.End)) { DoneButton { tool = null } }
@@ -204,12 +219,7 @@ fun PhotoScreen(app: AppModel, screen: Screen.Photo) {
                             }
                             PhotoTool.STRAIGHTEN -> {
                                 LabeledSlider("Straighten", e.straighten, -45f..45f, "%.1f°".format(e.straighten)) { v -> change("straighten") { it.copy(straighten = if (v in -0.4f..0.4f) 0f else v) } }
-                                Chips {
-                                    Choice("Turn left", false) { change { it.copy(turns = (it.turns + 3) % 4) } }
-                                    Choice("Turn right", false) { change { it.copy(turns = (it.turns + 1) % 4) } }
-                                    Choice("Flip sideways", e.flip) { change { it.copy(flip = !it.flip) } }
-                                    Choice("Flip upside down", e.flipV) { change { it.copy(flipV = !it.flipV) } }
-                                }
+                                TurnDock(e.flip, e.flipV, { by -> change { it.copy(turns = (it.turns + by / 90 + 4) % 4) } }, { change { it.copy(flip = !it.flip) } }, { change { it.copy(flipV = !it.flipV) } })
                             }
                             PhotoTool.ADJUST -> {
                                 Tabs(listOf("Basic", "Curves", "Colours"), adjustTab) { adjustTab = it }
