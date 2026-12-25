@@ -134,6 +134,7 @@ class EditorModel(private val app: Application, initial: Project, private val on
     val peaks = mutableStateMapOf<String, FloatArray>()
 
     private var player: CompositionPlayer? = null
+    private var failedAt = 0L
     private var listener: Player.Listener? = null
     private var built: Any? = null
     private var buildJob: Job? = null
@@ -243,8 +244,12 @@ class EditorModel(private val app: Application, initial: Project, private val on
                     }
                     override fun onPlayerError(error: PlaybackException) {
                         Log.e("AndroEdit", "Preview stopped", error)
-                        message = "The preview stopped (${error.errorCodeName}). Your edit is safe."
                         built = null
+                        // Usually a decoder that was slow to let go, and starting again is all it takes. A second failure straight after is worth telling.
+                        val now = System.currentTimeMillis()
+                        if (now - failedAt > 15_000) scope.launch { delay(300); rebuild(now = true) }
+                        else message = "The preview stopped (${error.errorCodeName}). Your edit is safe."
+                        failedAt = now
                     }
                 }
                 p.addListener(l)

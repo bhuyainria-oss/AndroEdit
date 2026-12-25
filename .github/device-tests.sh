@@ -15,6 +15,7 @@ adb shell pm grant $APP android.permission.POST_NOTIFICATIONS || true
 adb shell settings put global hide_error_dialogs 1
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1
 failed=0
+summary=""
 : > logcat.txt
 [[ "$MESSAGE" == *"[only "* ]] && REPEAT="1 2 3" || REPEAT=1
 for again in $REPEAT; do for full in StudioTest#{editorTools,overlayFollowsItsKeyframes,greenScreenDisappears,peopleAreCutOut,curvesFreezesAndZooms,sixtyFramesStaySixty,noiseIsReduced,captionsAreWritten,templatesRender,draftsSurviveDeletedOriginals} \
@@ -28,9 +29,11 @@ for again in $REPEAT; do for full in StudioTest#{editorTools,overlayFollowsItsKe
   code=$?
   took=$((SECONDS - began))
   if grep -q '^OK (' "$OUT/$t.txt"; then
+    summary+="$t ok ${took}s; "
     echo "::notice title=$t::passed in ${took}s. $(adb logcat -d | grep -oE 'AndroEdit: .*' | sort -u | tr '\n' ' ')"
   else
     failed=1
+    summary+="$t FAILED ${took}s; "
     if [ $code = 124 ]; then
       pid=$(adb shell pidof $APP | tr -d '\r')
       adb shell "kill -3 $pid" || true
@@ -46,6 +49,7 @@ for again in $REPEAT; do for full in StudioTest#{editorTools,overlayFollowsItsKe
   adb logcat -d >> logcat.txt
 done; done
 adb pull /sdcard/Android/data/$APP/files/shots . || true
+echo "::warning title=all tests::$summary"
 [[ "$MESSAGE" == *"[only "* ]] && exit $failed
 # The release build is shrunk, which can break things the debug build doesn't show: open it on a real video.
 ./gradlew assembleRelease || exit 1
@@ -60,7 +64,7 @@ adb logcat -d > "$OUT/release.log"
 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
 ready=$(adb shell cat /sdcard/ui.xml | grep -c 'text="Export"')
 if adb shell pidof $APP >/dev/null && ! grep -q "FATAL EXCEPTION" "$OUT/release.log" && [ "$ready" -gt 0 ]; then
-  echo "::notice title=release build::opened a video in the editor"
+  echo "::warning title=release build::opened a video in the editor"
 else
   failed=1
   detail=$( (grep -A14 'FATAL EXCEPTION' "$OUT/release.log"; echo "On screen: $(adb shell cat /sdcard/ui.xml | grep -oE 'text="[^"]+"' | tr '\n' ' ')"; grep -E ' (AndroEdit|CompositionPlayer|ActivityTaskManager) *: ' "$OUT/release.log" | cut -c32- | tail -25) | head -45 | cut -c1-250)

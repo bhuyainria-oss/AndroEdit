@@ -310,7 +310,7 @@ class PowerTest {
         ui.waitForIdle()
         Thread.sleep(700)
         audit(name)
-        val b = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()!!
+        val b = (1..5).firstNotNullOf { InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: null.also { Thread.sleep(1_000) } }
         val dir = File(context.getExternalFilesDir(null), "shots").apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
         return b.copy(Bitmap.Config.ARGB_8888, false)
@@ -366,7 +366,9 @@ class PowerTest {
         tap("Adjust"); shot("p17_adjust"); tap("Auto"); Thread.sleep(1_500); tap("Curves"); shot("p18_curves"); tap("Contrast"); tap("Colours"); shot("p19_colours"); tap("Done")
         tap("Crop"); shot("p20_crop"); tap("Apply crop")
         tap("Back to all tools"); tap("Canvas"); shot("p21_canvas"); tap("Done"); tap("Full screen"); shot("p22_full"); tap("Leave full screen")
-        tap("Mute clips"); tap("Unmute")
+        // Not with tap(): it would try to scroll to a button that already sits before the start of the timeline.
+        ui.onAllNodesWithText("Mute clips").onFirst().performClick(); ui.waitForIdle()
+        ui.onAllNodesWithText("Unmute").onFirst().performClick()
         ui.runOnUiThread { app.back() }
         shot("p23_home")
         val saved = app.drafts.first { it.id == p.id }
