@@ -514,7 +514,7 @@ data class Project(
         val w = if (a >= 1f) shortSide * a else shortSide.toFloat()
         val h = if (a >= 1f) shortSide.toFloat() else shortSide / a
         val fit = min(1f, 3840f / max(w, h))
-        fun even(v: Float) = max(16, ((v * fit) / 2).toInt() * 2)
+        fun even(v: Float) = max(16, ((v * fit) / 2 + 0.02f).toInt() * 2)
         return even(w) to even(h)
     }
 

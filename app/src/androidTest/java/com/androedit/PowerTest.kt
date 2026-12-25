@@ -17,6 +17,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -430,4 +432,59 @@ class PowerTest {
         shot("q40_template")
         ui.runOnUiThread { app.back() }
     }
+
+    /** Uses the trim screen the way a finger would, on its own and inside a project, and types times for everything that has them. */
+    @Test fun trimAndDuration() {
+        watch()
+        val app = ViewModelProvider(ui.activity)[AppModel::class.java]
+        val video = asset("sound.mp4")
+        val length = MediaProbe.video(context, video).durationMs
+        fun wheel(name: String, ms: Long) = ui.onNode(hasContentDescription(name)).performSemanticsAction(SemanticsActions.SetProgress) { it(ms.toFloat()) }
+        fun type(name: String, text: String) { step = name; ui.onNode(hasContentDescription(name)).performClick(); Thread.sleep(300); ui.onNode(hasContentDescription(name)).performTextReplacement(text); ui.waitForIdle() }
+        fun saved() { ui.waitUntil(120_000) { ui.onAllNodesWithText("Done").fetchSemanticsNodes().isNotEmpty() || app.render?.error != null }; assertEquals(null, app.render?.error) }
+
+        ui.runOnUiThread { app.open(Screen.Convert(video, Task.TRIM)) }
+        ui.waitUntil(20_000) { ui.onAllNodes(hasContentDescription("Fine-tune the start")).fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(1_500); shot("r01_trim")
+        val before = clocks()
+        ui.onNode(hasContentDescription("Fine-tune the start")).performTouchInput { swipe(Offset(width * 0.2f, height / 2f), Offset(width * 0.8f, height / 2f), 400) }
+        ui.waitForIdle()
+        assertTrue("the wheel should move the start: $before", clocks() != before)
+        tap("Zoom in"); tap("Zoom in"); shot("r02_zoomed")
+        ui.onNode(hasContentDescription("Video strip")).performTouchInput { swipe(Offset(width * 0.6f, height / 2f), Offset(width * 0.4f, height / 2f), 400) }
+        tap("Set the start here"); tap("Zoom out"); tap("Zoom out"); tap("To the end"); tap("To the start")
+        tap("Cut out"); wheel("Fine-tune the start", 1_000); wheel("Fine-tune the end", 2_500); shot("r03_cut_out")
+        ui.onAllNodesWithText("Cut out")[1].performClick()
+        saved(); shot("r04_saved")
+        val out = MediaProbe.video(context, app.render!!.finished!!.uri).durationMs
+        say("cut 1.5 s out of $length ms: $out ms, ${app.render!!.finished!!.note}")
+        assertEquals((length - 1_500).toDouble(), out.toDouble(), 250.0)
+        ui.runOnUiThread { app.dismissRender(); app.back() }
+
+        val a = runBlocking { MediaProbe.clip(context, video) }
+        val b = runBlocking { MediaProbe.clip(context, asset("face.jpg")) }
+        val p = Project(name = "Times", clips = listOf(a, b), sounds = listOf(Sound(uri = Template.BUILT_IN + "night_drive", name = "Night drive", sourceMs = 16_000, loop = true)))
+        ui.runOnUiThread { app.open(Screen.Editor(p)) }
+        ui.waitUntil(20_000) { ui.onAllNodesWithText("Export").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(2_000)
+        tap("Edit"); tap("Trim"); Thread.sleep(1_500); shot("r10_project_trim")
+        wheel("Fine-tune the start", 500); wheel("Fine-tune the end", 3_500); tap("Apply trim"); Thread.sleep(1_500); shot("r11_trimmed")
+        tap("Back to all tools"); tap("Effects"); tap("Glitch"); tap("Done"); tap("Duration"); shot("r12_duration")
+        // An end before the start is waited out until the other end is typed as well.
+        type("From seconds", "1.5"); type("To seconds", "2,75"); shot("r13_typed")
+        tap("Done"); tap("Back to all tools")
+        tap("Night drive"); tap("Duration"); type("From seconds", "1"); type("To seconds", "3"); shot("r14_sound"); tap("Done")
+        tap("Export"); Thread.sleep(1_500); shot("r15_export")
+        ui.onAllNodesWithText("Rebuilt at very high quality").onFirst().assertExists()
+        ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.runOnUiThread { app.back() }
+        Thread.sleep(1_000)
+        val d = app.drafts.first { it.id == p.id }
+        val fx = d.layers.first { it.kind == LayerKind.FX }
+        say("clip ${d.clips[0].startMs}..${d.clips[0].endMs}, effect ${fx.startMs}..${fx.endMs}, sound ${d.sounds[0].atMs} for ${d.sounds[0].durationMs}")
+        assertEquals(500L to 3_500L, d.clips[0].startMs to d.clips[0].endMs)
+        assertEquals(1_500L to 2_750L, fx.startMs to fx.endMs)
+        assertEquals(1_000L to 2_000L, d.sounds[0].atMs to d.sounds[0].durationMs)
+    }
+    private fun clocks() = ui.onAllNodes(SemanticsMatcher("a start time") { n -> n.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it.startsWith("Start ") } == true }).fetchSemanticsNodes().map { it.config[SemanticsProperties.ContentDescription] }.toString()
 }

@@ -109,7 +109,7 @@ fun PanelHost(app: AppModel, model: EditorModel, panel: Panel) {
         }
         Column(Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState(), enabled = panel !in OWN_SCROLL).padding(start = 4.dp, end = 12.dp)) {
             when (panel) {
-                Panel.CUT -> CutPanel(model)
+                Panel.TIME -> DurationPanel(model)
                 Panel.SPEED -> SpeedPanel(app, model)
                 Panel.VOLUME -> VolumePanel(model)
                 Panel.TURN -> TurnPanel(model)
@@ -137,14 +137,14 @@ fun PanelHost(app: AppModel, model: EditorModel, panel: Panel) {
                 Panel.CAPTIONS -> CaptionsPanel(app, model)
                 Panel.LIBRARY -> SoundLibraryPanel(model)
                 Panel.TEMPLATE -> SaveTemplatePanel(app, model)
-                Panel.CROP -> Unit
+                Panel.CROP, Panel.CUT -> Unit
             }
         }
     }
 }
 
 private fun title(p: Panel) = when (p) {
-    Panel.CUT -> "Cut out a section"; Panel.SPEED -> "Speed"; Panel.VOLUME -> "Clip sound"; Panel.CROP -> "Crop"
+    Panel.CUT -> "Trim"; Panel.TIME -> "Duration"; Panel.SPEED -> "Speed"; Panel.VOLUME -> "Clip sound"; Panel.CROP -> "Crop"
     Panel.TURN -> "Turn and flip"; Panel.LOOKS -> "Filters"; Panel.ADJUST -> "Adjust"; Panel.EFFECTS, Panel.FX_LAYER -> "Effects"
     Panel.TRANSITION -> "Transition to the next clip"; Panel.CANVAS -> "Canvas"; Panel.TEXT -> "Text"; Panel.STYLE -> "Opacity"
     Panel.MOTION -> "Motion"; Panel.STICKER -> "Stickers"; Panel.COVER -> "Cover an area"; Panel.SOUND -> "Sound"; Panel.VOICE -> "Voice-over"
@@ -170,19 +170,6 @@ private fun framePicture(model: EditorModel, c: Clip?, intoMs: Long? = null): Bi
     }
     val picture by produceState<Bitmap?>(null, c?.uri, at) { value = c?.let { Thumbs.load(context, it.uri, at, it.isImage) } }
     return picture
-}
-
-@Composable
-private fun CutPanel(model: EditorModel) {
-    var from by remember { mutableLongStateOf(-1L) }
-    var to by remember { mutableLongStateOf(-1L) }
-    val ok = from >= 0 && to - from >= 100
-    Note(if (from < 0) "Move the timeline to where the unwanted part starts." else if (to < 0) "Now move it to where that part ends." else if (!ok) "The end has to come after the start." else "Ready to cut.")
-    Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        QuietButton({ from = model.positionMs }, Modifier.weight(1f)) { Text(if (from < 0) "Mark start" else "Start ${clock(from, true)}") }
-        QuietButton({ to = model.positionMs }, Modifier.weight(1f)) { Text(if (to < 0) "Mark end" else "End ${clock(to, true)}") }
-    }
-    BigButton({ val at = from; model.edit { it.cutOut(from, to) }; model.panel = null; model.seek(at) }, Modifier.fillMaxWidth(), enabled = ok) { Text(if (ok) "Cut out ${clock(to - from, true)}" else "Cut out") }
 }
 
 @Composable

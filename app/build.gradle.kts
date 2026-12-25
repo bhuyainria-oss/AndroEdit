@@ -1,9 +1,15 @@
+import java.util.Base64
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
+
+// The permanent key is a GitHub secret holding "password:key file in base64". Without it, builds get this machine's temporary key,
+// and Android won't install one over another.
+val permanentKey: String? = System.getenv("SIGNING_KEY")?.trim()?.takeIf { ":" in it }
 
 android {
     namespace = "com.androedit"
@@ -13,8 +19,8 @@ android {
         applicationId = "com.androedit"
         minSdk = 29
         targetSdk = 36
-        versionCode = 4
-        versionName = "3.1.0"
+        versionCode = 5
+        versionName = "3.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         externalNativeBuild {
@@ -27,13 +33,24 @@ android {
 
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt") } }
 
+    signingConfigs {
+        if (permanentKey != null) create("permanent") {
+            val file = File.createTempFile("androedit", ".p12").apply { deleteOnExit() }
+            file.writeBytes(Base64.getMimeDecoder().decode(permanentKey.substringAfter(":")))
+            storeFile = file
+            storeType = "pkcs12"
+            storePassword = permanentKey.substringBefore(":")
+            keyAlias = "androedit"
+            keyPassword = permanentKey.substringBefore(":")
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Replace with your own upload key before publishing to Google Play.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("permanent") ?: signingConfigs.getByName("debug")
         }
     }
 

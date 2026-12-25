@@ -1,5 +1,8 @@
 package com.androedit.ui
 
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.graphics.drawscope.clipRect
+import kotlin.math.min
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.rounded.Compare
@@ -132,25 +135,28 @@ fun FloatButton(icon: ImageVector, name: String, modifier: Modifier = Modifier, 
 
 /**
  * The video as a strip of pictures. Drag or tap to move through it. With a [range], its two handles choose a part, and the
- * rest is dimmed.
+ * rest is dimmed; with [takeOut] it's the part itself that is dimmed. [view] is the stretch of time the strip shows.
  */
 @Composable
 fun Filmstrip(
     uri: String, lengthMs: Long, atMs: Long, modifier: Modifier = Modifier, range: LongRange? = null, isImage: Boolean = false,
+    view: LongRange = 0..max(1, lengthMs), takeOut: Boolean = false, onPinch: ((Float) -> Unit)? = null,
     onRange: (LongRange, Long) -> Unit = { _, _ -> }, onSeek: (Long) -> Unit,
 ) {
     val seek by rememberUpdatedState(onSeek)
     val change by rememberUpdatedState(onRange)
     val part by rememberUpdatedState(range)
     val length by rememberUpdatedState(max(1, lengthMs))
+    val shown by rememberUpdatedState(view)
+    val pinch by rememberUpdatedState(onPinch)
     BoxWithConstraints(
         modifier.fillMaxWidth().height(58.dp).semantics { contentDescription = "Video strip" }.pointerInput(uri) {
             val edge = 14.dp.toPx()
             awaitEachGesture {
                 val down = awaitFirstDown()
                 val w = size.width - 2 * edge
-                fun time(x: Float) = (((x - edge) / w).coerceIn(0f, 1f) * length).toLong()
-                fun place(ms: Long) = edge + ms.toFloat() / length * w
+                fun time(x: Float) = shown.first + (((x - edge) / w).coerceIn(0f, 1f) * (shown.last - shown.first)).toLong()
+                fun place(ms: Long) = edge + (ms - shown.first).toFloat() / (shown.last - shown.first) * w
                 val r = part
                 val hold = if (r == null) 0 else {
                     val a = abs(down.position.x - place(r.first) + edge / 2)
@@ -161,37 +167,51 @@ fun Filmstrip(
                 fun move(x: Float) {
                     val q = part
                     if (hold == 0 || q == null) { seek(time(x)); return }
-                    val least = minOf(300L, length)
+                    val least = minOf(100L, length)
                     val t = time(x + if (hold == 1) edge / 2 else -edge / 2)
                     val n = if (hold == 1) t.coerceAtMost(q.last - least).coerceAtLeast(0)..q.last else q.first..t.coerceAtLeast(q.first + least).coerceAtMost(length)
                     change(n, if (hold == 1) n.first else n.last)
                 }
                 down.consume()
+                var pinched = false
                 if (hold == 0) move(down.position.x)
                 while (true) {
-                    val e = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    val all = awaitPointerEvent()
+                    val by = pinch
+                    if (by != null && all.changes.count { it.pressed } > 1) {
+                        by(all.calculateZoom())
+                        all.changes.forEach { it.consume() }
+                        pinched = true
+                        continue
+                    }
+                    val e = all.changes.firstOrNull { it.id == down.id } ?: break
                     if (!e.pressed) break
                     e.consume()
-                    move(e.position.x)
+                    if (!pinched) move(e.position.x)
                 }
             }
         },
     ) {
         val count = max(1, ((maxWidth - 28.dp) / 42.dp).toInt())
         Row(Modifier.padding(horizontal = 14.dp, vertical = 4.dp).fillMaxSize().clip(RoundedCornerShape(10.dp))) {
-            for (i in 0 until count) Thumb(uri, if (isImage) 0 else length * (2 * i + 1) / (2 * count) / 100 * 100, Modifier.weight(1f).fillMaxHeight(), isImage)
+            for (i in 0 until count) Thumb(uri, if (isImage) 0 else (view.first + (view.last - view.first) * (2 * i + 1) / (2 * count)) / 100 * 100, Modifier.weight(1f).fillMaxHeight(), isImage)
         }
         Canvas(Modifier.fillMaxSize()) {
             val edge = 14.dp.toPx()
             val w = size.width - 2 * edge
             val top = 4.dp.toPx()
             val h = size.height - 2 * top
-            fun x(ms: Long) = edge + ms.toFloat() / length * w
+            fun x(ms: Long) = edge + (ms - view.first).toFloat() / (view.last - view.first) * w
+            clipRect {
             if (range != null) {
                 val a = x(range.first)
                 val b = x(range.last)
-                drawRect(Tone.ink.copy(alpha = 0.68f), Offset(edge, top), Size(a - edge, h))
-                drawRect(Tone.ink.copy(alpha = 0.68f), Offset(b, top), Size(edge + w - b, h))
+                val shade = Tone.ink.copy(alpha = 0.72f)
+                if (takeOut) drawRect(shade, Offset(a, top), Size(b - a, h))
+                else {
+                    if (a > edge) drawRect(shade, Offset(edge, top), Size(min(a, edge + w) - edge, h))
+                    if (b < edge + w) drawRect(shade, Offset(max(b, edge), top), Size(edge + w - max(b, edge), h))
+                }
                 drawRoundRect(Tone.pencil, Offset(a - edge, 1.5.dp.toPx()), Size(b - a + 2 * edge, size.height - 3.dp.toPx()), CornerRadius(12.dp.toPx()), Stroke(3.dp.toPx()))
                 for ((e, s) in listOf(a - edge to 1, b to 2)) {
                     drawRoundRect(Tone.pencil, Offset(e, 1.5.dp.toPx()), Size(edge, size.height - 3.dp.toPx()), CornerRadius(8.dp.toPx()))
@@ -202,6 +222,7 @@ fun Filmstrip(
             val p = x(atMs.coerceIn(0, length))
             drawLine(Color(0x66000000), Offset(p, 0f), Offset(p, size.height), 6.dp.toPx(), StrokeCap.Round)
             drawLine(Tone.paper, Offset(p, 1.dp.toPx()), Offset(p, size.height - 1.dp.toPx()), 3.dp.toPx(), StrokeCap.Round)
+            }
         }
     }
 }

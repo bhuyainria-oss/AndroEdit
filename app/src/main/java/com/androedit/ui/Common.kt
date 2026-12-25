@@ -269,10 +269,10 @@ fun rememberPlayback(uri: Uri): Playback {
 
 /** The picture, with nothing on it but a play button while it stands still. Tap anywhere to play or pause. */
 @Composable
-fun PlayStage(p: Playback, modifier: Modifier = Modifier, beforePlay: () -> Unit = {}) {
+fun PlayStage(p: Playback, modifier: Modifier = Modifier, button: Boolean = true, beforePlay: () -> Unit = {}) {
     Box(modifier.clickable(remember { MutableInteractionSource() }, null, onClickLabel = if (p.playing) "Pause" else "Play") { if (!p.playing) beforePlay(); p.toggle() }, contentAlignment = Alignment.Center) {
         AndroidView({ TextureView(it) }, Modifier.aspectRatio(p.aspect.coerceIn(0.2f, 5f)), update = { p.player.setVideoTextureView(it) })
-        AnimatedVisibility(!p.playing, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(button && !p.playing, enter = fadeIn(), exit = fadeOut()) {
             Box(Modifier.size(64.dp).clip(CircleShape).background(Tone.ink.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.PlayArrow, "Play", Modifier.size(38.dp)) }
         }
     }

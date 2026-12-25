@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
 import androidx.media3.common.MimeTypes
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
@@ -14,6 +15,9 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import com.androedit.model.Project
+import com.androedit.model.onlyCuts
+import com.androedit.model.originalSide
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -26,11 +30,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.pow
 
 enum class Quality(val label: String, val factor: Float) { SMALL("Smaller file", 0.55f), BALANCED("Balanced", 1f), BEST("Best quality", 1.8f), MAXIMUM("Maximum", 3f) }
 
-/** [fps] of 0 keeps the clips' own frame rate. */
+/** [shortSide] of 0 matches the originals, copying them where possible. [fps] of 0 keeps the clips' own frame rate. */
 data class ExportOptions(val shortSide: Int = 1080, val quality: Quality = Quality.BALANCED, val hevc: Boolean = false, val fps: Int = 0)
 
 object Exporter {
@@ -48,19 +54,72 @@ object Exporter {
         return (base * rate * o.quality.factor * if (o.hevc) 0.65 else 1.0).toInt().coerceIn(400_000, 120_000_000)
     }
 
-    suspend fun project(context: Context, project: Project, options: ExportOptions, onProgress: (Float) -> Unit): File {
+    suspend fun project(context: Context, project: Project, options: ExportOptions, onProgress: (Float) -> Unit): File = export(context, project, options, onProgress).file
+
+    /** [copied] when the original pictures were passed on as they are. */
+    class Exported(val file: File, val copied: Boolean, val note: String?)
+
+    /** What "Same as original" will do with a project. */
+    class Forecast(val plan: Splice.Plan?, val width: Int, val height: Int, val fps: Int, val bitrate: Int, val hevc: Boolean, val losesHdr: Boolean) {
+        val copied get() = plan != null
+    }
+
+    suspend fun forecast(context: Context, project: Project): Forecast = withContext(Dispatchers.IO) {
+        val videos = project.clips.filter { !it.isImage }.map { it.uri }.distinct().mapNotNull { u -> runCatching { MediaProbe.video(context, Uri.parse(u)) }.getOrNull() }
+        val plan = if (!project.onlyCuts) null else try {
+            Splice.plan(context, project.clips.map { Splice.Part(Uri.parse(it.uri), it.startMs, it.endMs) }, sound = project.clips.any { it.hasAudio && it.volume > 0f })
+        } catch (e: IOException) { Log.i("AndroEdit", "Not copied: ${e.message}"); null }
+        val (w, h) = project.canvasSize(project.originalSide)
+        val fps = project.fps
+        val hevc = videos.isNotEmpty() && videos.all { it.mime == MimeTypes.VIDEO_H265 }
+        // Each generation needs some headroom to look the same, and older formats need more bits than newer ones.
+        val matched = videos.maxOfOrNull { v ->
+            val same = w.toDouble() * h * fps / (v.width.toDouble() * v.height * v.frameRate.coerceIn(10f, 120f))
+            v.bitrate * same.coerceIn(0.5, 4.0) * 1.3 * if (!hevc && v.mime != MimeTypes.VIDEO_H264) 1.7 else 1.0
+        } ?: 0.0
+        val rate = max(matched, bitrate(w, h, fps.toFloat(), ExportOptions(quality = Quality.BEST, hevc = hevc)).toDouble()).toInt().coerceAtMost(120_000_000)
+        Forecast(plan, w, h, fps, rate, hevc, plan == null && videos.any { it.isHdr })
+    }
+
+    suspend fun export(context: Context, project: Project, options: ExportOptions, onProgress: (Float) -> Unit): Exported {
         require(project.clips.isNotEmpty()) { "Add a clip first." }
         val opened = MediaVault.open(context, project)
         if (opened.missing.isNotEmpty()) throw IOException("Some files in this project can't be found. Replace or delete what's marked \"File missing\", then export again.")
-        return render(context, opened.project, options, onProgress)
+        val p = opened.project
+        if (options.shortSide > 0) {
+            val (w, h) = p.canvasSize(options.shortSide)
+            val fps = if (options.fps == 0) p.fps else options.fps
+            return checked(context, render(context, p, w, h, fps, bitrate(w, h, fps.toFloat(), options), options.hevc, onProgress), w, h)
+        }
+        val f = forecast(context, p)
+        if (f.plan != null && options.fps == 0) {
+            val out = tempFile(context, "mp4")
+            try {
+                Splice.copy(context, f.plan, out, onProgress)
+                return Exported(out, true, "Copied at its original quality.")
+            } catch (e: CancellationException) { out.delete(); throw e
+            } catch (e: Exception) { out.delete(); Log.w("AndroEdit", "Copying failed, so it is rebuilt", e); onProgress(0f) }
+        }
+        // Rebuilding with effects turns HDR into standard colour. A plain trim doesn't have to.
+        val only = p.clips.singleOrNull()
+        if (f.losesHdr && only != null && p.onlyCuts && options.fps == 0) try {
+            return Exported(QuickTools.trim(context, Uri.parse(only.uri), only.startMs, only.endMs, only.hasAudio && only.volume > 0f, onProgress), false, null)
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("AndroEdit", "HDR trim failed", e); onProgress(0f) }
+        val fps = if (options.fps == 0) f.fps else options.fps
+        return checked(context, render(context, p, f.width, f.height, fps, f.bitrate, f.hevc, onProgress), f.width, f.height)
     }
 
-    private suspend fun render(context: Context, project: Project, options: ExportOptions, onProgress: (Float) -> Unit): File {
-        val (w, h) = project.canvasSize(options.shortSide)
-        val fps = if (options.fps == 0) project.fps else options.fps
+    /** An encoder may quietly settle for a smaller picture. That is worth saying. */
+    private suspend fun checked(context: Context, file: File, w: Int, h: Int): Exported = withContext(Dispatchers.IO) {
+        val got = runCatching { MediaProbe.video(context, Uri.fromFile(file)) }.getOrNull()
+        val less = got != null && min(got.width, got.height) < min(w, h) - 16
+        Exported(file, false, if (less) "This phone can't save at $w × $h, so the video is ${got!!.width} × ${got.height}." else null)
+    }
+
+    private suspend fun render(context: Context, project: Project, w: Int, h: Int, fps: Int, bitrate: Int, hevc: Boolean, onProgress: (Float) -> Unit): File {
         val out = tempFile(context, "mp4")
         val composition = withContext(Dispatchers.Default) { Compositor.build(context, project, w, h, forPreview = false, fps = fps) }
-        run(context, composition, out, bitrate(w, h, fps.toFloat(), options), options.hevc, onProgress)
+        run(context, composition, out, bitrate, hevc, onProgress)
         return out
     }
 

@@ -137,7 +137,7 @@ class FrameReader(context: Context, uri: Uri) : Closeable {
     }
 }
 
-/** Encodes packed I420 frames to H.264 and, optionally, copies the sound across from the original. */
+/** Encodes packed I420 frames, to H.264 unless told otherwise, and, optionally, copies the sound across from the original. */
 class FrameWriter(
     private val context: Context,
     out: File,
@@ -150,6 +150,7 @@ class FrameWriter(
     private val soundFrom: Uri?,
     /** The part of [soundFrom] to copy, in microseconds. */
     private val soundPart: LongRange = 0..Long.MAX_VALUE,
+    private val mime: String = MediaFormat.MIMETYPE_VIDEO_AVC,
 ) : Closeable {
     private val muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
     private val codec: MediaCodec
@@ -161,7 +162,7 @@ class FrameWriter(
 
     init {
         muxer.setOrientationHint(rotation)
-        val f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+        val f = MediaFormat.createVideoFormat(mime, width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
             setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
             setInteger(MediaFormat.KEY_FRAME_RATE, frameRate.toInt().coerceAtLeast(1))
@@ -179,7 +180,7 @@ class FrameWriter(
 
     private fun open(f: MediaFormat): MediaCodec? {
         val names = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
-            .filter { it.isEncoder && !it.isAlias && it.supportedTypes.any { t -> t.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) } }
+            .filter { it.isEncoder && !it.isAlias && it.supportedTypes.any { t -> t.equals(mime, true) } }
             .sortedBy { !it.isHardwareAccelerated }
             .map { it.name }
         for (name in names) {

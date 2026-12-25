@@ -252,6 +252,56 @@ class DeviceTest {
         }
     }
 
+    /** Every frame's time and brightness picture. */
+    private fun frames(uri: Uri): List<Pair<Long, ByteArray>> = FrameReader(context, uri).use { r ->
+        val f = ByteBuffer.allocateDirect(r.frameBytes)
+        buildList { while (true) { val t = r.read(f); if (t < 0) break; val b = ByteArray(r.width * r.height); f.rewind(); f.get(b); add(t to b) } }
+    }
+    private fun differ(a: ByteArray, b: ByteArray): Double { var e = 0.0; for (i in a.indices) { val d = (a[i].toInt() and 255) - (b[i].toInt() and 255); e += d * d }; return e / a.size }
+
+    /** Cuts must be on the right frames, and everything past the first complete picture must be the original, bit for bit. */
+    @Test fun cutsAreCopiedWithoutLoss() = runBlocking {
+        val source = video("splice.mp4", 150, false)
+        val original = frames(source)
+        val clip = MediaProbe.clip(context, source)
+        suspend fun check(name: String, uri: Uri, before: List<Pair<Long, ByteArray>>, parts: List<LongRange>, sound: Boolean) {
+            val c = MediaProbe.clip(context, uri)
+            val done = Exporter.export(context, Project(clips = parts.mapIndexed { i, r -> c.copy(id = "$i", startMs = r.first, endMs = r.last) }), ExportOptions(0)) {}
+            val out = frames(Uri.fromFile(done.file))
+            val wanted = parts.flatMap { r -> before.filter { it.first / 1000 in r.first until r.last } }
+            var same = 0
+            var worst = 0.0
+            for (i in 0 until minOf(out.size, wanted.size)) { val e = differ(out[i].second, wanted[i].second); if (e == 0.0) same++; worst = maxOf(worst, e) }
+            val steps = out.zipWithNext { a, b -> b.first - a.first }
+            val info = MediaProbe.video(context, Uri.fromFile(done.file))
+            println("AndroEdit: $name: copied ${done.copied}, ${out.size} of ${wanted.size} frames, $same identical, worst %.1f dB, steps ${steps.min() / 1000} to ${steps.max() / 1000} ms, ${info.durationMs} ms, sound ${info.hasAudio}".format(if (worst == 0.0) 99.0 else 10 * log10(255.0 * 255 / worst)))
+            assertTrue("$name was not copied", done.copied)
+            assertEquals("$name: frames", wanted.size.toDouble(), out.size.toDouble(), 4.0)
+            assertTrue("$name: only $same of ${out.size} are identical", same > out.size / 3)
+            assertTrue("$name: worst error $worst", worst < 40)
+            assertTrue("$name: uneven steps $steps", steps.min() > 0 && steps.max() < 80_000)
+            assertEquals("$name: sound", sound, info.hasAudio)
+            if (sound) assertEquals("$name: sound length", info.durationMs.toDouble(), com.androedit.media.Pcm.mono16k(context, Uri.fromFile(done.file)).size / 16.0, 120.0)
+        }
+        check("whole", source, original, listOf(0L..clip.sourceMs), false)
+        check("trim", source, original, listOf(700L..4_200L), false)
+        check("cut out", source, original, listOf(0L..1_300L, 2_500L..clip.sourceMs), false)
+        check("rejoined", source, original, listOf(3_300L..4_600L, 400L..2_100L), false)
+        val talk = asset("sound.mp4")
+        val length = MediaProbe.video(context, talk).durationMs
+        check("with sound", talk, frames(talk), listOf(length / 5..length * 3 / 5, length * 7 / 10..length), true)
+
+        // Different sizes can't be copied. The larger one decides, and the smaller one is not cropped or squeezed.
+        val small = File(context.cacheDir, "small.mp4")
+        val f = ByteBuffer.allocateDirect(320 * 180 * 3 / 2)
+        FrameWriter(context, small, 320, 180, 0, 1_000_000, 30f, null, null).use { w -> for (t in 0 until 20) { f.clear(); while (f.hasRemaining()) f.put(120.toByte()); w.write(f, t * 33_333L) }; w.finish() }
+        val mixed = Exporter.export(context, Project(clips = listOf(MediaProbe.clip(context, Uri.fromFile(small)), clip.copy(endMs = 1_000))), ExportOptions(0)) {}
+        val m = MediaProbe.video(context, Uri.fromFile(mixed.file))
+        println("AndroEdit: mixed: copied ${mixed.copied}, ${m.width} x ${m.height}, ${m.bitrate / 1000} kbit/s, ${m.durationMs} ms, ${mixed.note}")
+        assertTrue(!mixed.copied)
+        assertEquals(w to h, m.width to m.height)
+    }
+
     @Test fun exportsAFullProject() = runBlocking {
         val uri = video("a.mp4", 60, logo = false)
         val a = MediaProbe.clip(context, uri)

@@ -31,6 +31,8 @@ jobs:
           key: native-${{ github.job }}-${{ hashFiles('app/src/main/cpp/**', 'app/build.gradle.kts') }}
       - name: Build and unit-test
         shell: bash
+        env:
+          SIGNING_KEY: ${{ github.ref == 'refs/heads/main' && secrets.SIGNING_KEY || '' }}
         run: |
           set -o pipefail
           ./gradlew assembleDebug assembleRelease testDebugUnitTest --stacktrace 2>&1 | tee build.log
@@ -43,6 +45,12 @@ jobs:
             echo "::error title=Shrinking::$(sed ':a;N;$!ba;s/\n/%0A/g' keep.txt) mapping: $(grep -c CaptionProgress app/build/outputs/mapping/release/mapping.txt)"
             exit 1
           fi
+          signer=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          if "$signer" verify --print-certs $f | grep -qi e5cb15b98c2746f8cee7f9ef6aa73232c69afc4c463dafb3135bd00bdbce5cf6; then
+            echo "::notice title=Signing::permanent key"
+          else
+            echo "::warning title=Signing::temporary key, so this build can't update an installed app"
+          fi
           echo "::notice title=Release APK::$(stat -c %s $f) bytes. $(unzip -l $f | grep -E 'lib/arm64' | awk '{print $4":"$1}' | xargs)"
       - name: Summarise errors
         if: failure()
@@ -53,9 +61,7 @@ jobs:
         if: success()
         with:
           name: AndroEdit-apk
-          path: |
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/apk/release/*.apk
+          path: app/build/outputs/apk/release/*.apk
 
   device:
     runs-on: ubuntu-latest

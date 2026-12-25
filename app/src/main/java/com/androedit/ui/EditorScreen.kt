@@ -1,5 +1,9 @@
 package com.androedit.ui
 
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.runtime.produceState
 import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
@@ -161,7 +165,8 @@ fun EditorScreen(app: AppModel, screen: Screen.Editor) {
     val snackbar = remember { SnackbarHostState() }
     var exporting by remember { mutableStateOf(false) }
     var full by remember { mutableStateOf(false) }
-    var side by rememberSaveable { mutableStateOf(1080) }
+    // 0 keeps the size and quality the videos came with.
+    var side by rememberSaveable { mutableStateOf(0) }
 
     DisposableEffect(model) { onDispose { model.release() } }
     LaunchedEffect(model) {
@@ -208,6 +213,8 @@ fun EditorScreen(app: AppModel, screen: Screen.Editor) {
             if (!full) EditorBar(model, side, { app.back() }, { model.pause(); exporting = true })
             if (model.panel == Panel.CROP && model.clip != null) {
                 CropEditor(model, Modifier.weight(1f))
+            } else if (model.panel == Panel.CUT && model.clip?.isImage == false) {
+                TrimEditor(model, Modifier.weight(1f))
             } else {
                 Preview(model, Modifier.weight(1f).fillMaxWidth().then(if (full) Modifier.statusBarsPadding() else Modifier))
                 Transport(model, full) { full = !full }
@@ -225,8 +232,8 @@ fun EditorScreen(app: AppModel, screen: Screen.Editor) {
         exporting = false
         val project = model.project
         app.start("Exporting ${project.name}") { progress ->
-            val file = Exporter.project(context.applicationContext, project, options, progress)
-            Finished(Gallery.save(context.applicationContext, file, Gallery.Kind.VIDEO), Gallery.Kind.VIDEO)
+            val done = Exporter.export(context.applicationContext, project, options, progress)
+            Finished(Gallery.save(context.applicationContext, done.file, Gallery.Kind.VIDEO), Gallery.Kind.VIDEO, done.note)
         }
     }
 }
@@ -257,7 +264,7 @@ private fun EditorBar(model: EditorModel, side: Int, onClose: () -> Unit, onExpo
     if (naming) NameDialog("Rename project", model.project.name, { naming = false }) { n -> model.rename(n) }
 }
 
-private fun sideName(side: Int) = when (side) { 1440 -> "2K"; 2160 -> "4K"; else -> "${side}p" }
+private fun sideName(side: Int) = when (side) { 0 -> "Original"; 1440 -> "2K"; 2160 -> "4K"; else -> "${side}p" }
 
 @Composable
 fun NameDialog(title: String, start: String, onClose: () -> Unit, onDone: (String) -> Unit) {
@@ -515,7 +522,9 @@ private fun ClipTools(app: AppModel, model: EditorModel, clip: Clip, go: Launche
     val index = model.project.clips.indexOfFirst { it.id == clip.id }
     if (clip.uri in model.missing) ToolButton(Icons.Rounded.Autorenew, "Find file", tint = Tone.pencil, onClick = go.swap)
     ToolButton(Icons.Rounded.VerticalSplit, "Split") { model.split() }
-    if (!clip.isImage) {
+    if (clip.isImage) ToolButton(Icons.Rounded.Timer, "Duration") { open(Panel.TIME) }
+    else {
+        ToolButton(Icons.Rounded.ContentCut, "Trim") { model.pause(); model.rest(); model.panel = Panel.CUT }
         ToolButton(Icons.Rounded.Speed, "Speed") { open(Panel.SPEED) }
         ToolButton(Icons.AutoMirrored.Rounded.VolumeUp, "Volume", enabled = clip.hasAudio) { open(Panel.VOLUME) }
     }
@@ -533,7 +542,6 @@ private fun ClipTools(app: AppModel, model: EditorModel, clip: Clip, go: Launche
     ToolButton(Icons.Rounded.Crop, "Crop") { open(Panel.CROP) }
     ToolButton(Icons.AutoMirrored.Rounded.RotateRight, "Turn") { open(Panel.TURN) }
     ToolButton(Icons.Rounded.AcUnit, "Freeze") { model.freeze() }
-    ToolButton(Icons.Rounded.ContentCut, "Cut out") { open(Panel.CUT) }
     if (!clip.isImage) {
         ToolButton(Icons.Rounded.FastRewind, "Reverse") {
             model.pause()
@@ -596,7 +604,7 @@ private fun LayerTools(app: AppModel, model: EditorModel, layer: Layer) {
     else if (layer.kind != LayerKind.FX) ToolButton(Icons.Rounded.CenterFocusStrong, "Follow") { model.pause(); model.panel = Panel.FOLLOW }
     if (layer.kind == LayerKind.TEXT) ToolButton(Icons.Rounded.RecordVoiceOver, "Read aloud") { model.pause(); model.panel = Panel.SPEAK }
     ToolButton(Icons.Rounded.VerticalSplit, "Split") { model.split() }
-    if (!layer.caption && layer.kind != LayerKind.VIDEO) ToolButton(Icons.Rounded.SwapHoriz, "Full length") { model.layerEdit { it.copy(startMs = 0, endMs = model.project.durationMs) } }
+    ToolButton(Icons.Rounded.Timer, "Duration") { model.pause(); model.panel = Panel.TIME }
     if (!layer.caption && layer.kind != LayerKind.FX && layer.kind != LayerKind.COVER) {
         ToolButton(Icons.Rounded.FlipToFront, "To front") { model.restack(front = true) }
         ToolButton(Icons.Rounded.FlipToBack, "To back") { model.restack(front = false) }
@@ -609,6 +617,7 @@ private fun LayerTools(app: AppModel, model: EditorModel, layer: Layer) {
 private fun SoundTools(model: EditorModel) {
     ToolButton(Icons.AutoMirrored.Rounded.VolumeUp, "Level") { model.panel = Panel.SOUND }
     ToolButton(Icons.Rounded.VerticalSplit, "Split") { model.split() }
+    ToolButton(Icons.Rounded.Timer, "Duration") { model.pause(); model.panel = Panel.TIME }
     ToolButton(Icons.Rounded.GraphicEq, "Find beats", enabled = model.busy == null) { model.findBeats() }
     ToolButton(Icons.Rounded.ContentCopy, "Duplicate") { model.duplicate() }
     ToolButton(Icons.Rounded.Delete, "Delete", tint = Tone.alert) { model.delete() }
@@ -686,21 +695,45 @@ fun keep(filesDir: File, f: File): File {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ExportSheet(project: Project, side: Int, onSide: (Int) -> Unit, onClose: () -> Unit, onExport: (ExportOptions) -> Unit) {
+    val context = LocalContext.current.applicationContext
     var quality by remember { mutableStateOf(Quality.BALANCED) }
     var hevc by remember { mutableStateOf(false) }
     var fps by remember { mutableStateOf(0) }
+    val original by produceState<Exporter.Forecast?>(null, project) { value = runCatching { Exporter.forecast(context, project) }.getOrNull() }
+    val same = side == 0
     ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Tone.bench) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Export", style = MaterialTheme.typography.headlineSmall)
             Text("Size", style = MaterialTheme.typography.titleSmall)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(480 to "480p", 720 to "720p", 1080 to "1080p", 1440 to "2K", 2160 to "4K").forEach { (v, l) -> Choice(l, side == v) { onSide(v) } }
+                listOf(0 to "Same as original", 480 to "480p", 720 to "720p", 1080 to "1080p", 1440 to "2K", 2160 to "4K").forEach { (v, l) -> Choice(l, side == v) { onSide(v) } }
             }
             Text("Frames per second", style = MaterialTheme.typography.titleSmall)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Choice("Same as clips (${project.fps})", fps == 0) { fps = 0 }
                 // More frames than were filmed would only repeat them.
                 listOf(24, 30, 60).filter { it < project.fps }.forEach { v -> Choice("$v", fps == v) { fps = v } }
+            }
+            val f = original
+            if (same) {
+                val copied = f?.copied == true && fps == 0
+                val rate = if (fps == 0) f?.fps else fps
+                Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(Tone.raised).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (copied) Icons.Rounded.Verified else Icons.Rounded.HighQuality, null, Modifier.size(24.dp), tint = if (copied) Tone.sound else Tone.pencil)
+                    Column(Modifier.padding(start = 12.dp)) {
+                        Text(if (f == null) "Checking your videos" else if (copied) "Copied, with no quality loss" else "Rebuilt at very high quality", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            if (f == null) "One moment" else if (copied) "Your project is only cuts, so the original is kept." else if (f.losesHdr) "It has edits or different videos. HDR becomes standard colour." else "It has edits or different videos, so a new video is made.",
+                            style = MaterialTheme.typography.bodyMedium, color = Tone.muted,
+                        )
+                    }
+                }
+                if (f != null) {
+                    val bytes = if (copied) f.plan!!.bytes else (f.bitrate + 128_000L) / 8 * project.durationMs / 1000
+                    Text("${f.width} × ${f.height}, $rate frames per second, about ${fileSize(bytes)}", style = MaterialTheme.typography.bodyMedium.tabular, color = Tone.muted)
+                }
+                Button({ onExport(ExportOptions(0, fps = fps)) }, Modifier.fillMaxWidth().height(52.dp)) { Text("Export video") }
+                return@Column
             }
             Text("Quality", style = MaterialTheme.typography.titleSmall)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

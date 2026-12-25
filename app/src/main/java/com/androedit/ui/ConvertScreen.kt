@@ -1,5 +1,10 @@
 package com.androedit.ui
 
+import android.net.Uri
+import com.androedit.model.Clip
+import com.androedit.model.Project
+import com.androedit.model.keptParts
+import com.androedit.model.newId
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -55,6 +60,7 @@ fun ConvertScreen(app: AppModel, screen: Screen.Convert) {
     var fps by remember { mutableStateOf(12) }
     val play = rememberPlayback(uri)
     val cuts = task != Task.COMPRESS && task != Task.FRAMES
+    if (task == Task.TRIM) { QuickTrim(app, uri); return }
 
     LaunchedEffect(uri) {
         try {
@@ -108,7 +114,7 @@ fun ConvertScreen(app: AppModel, screen: Screen.Convert) {
                     IconButton({ play.seek((play.position + step).coerceAtMost(v.durationMs)) }) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "One frame on") }
                 }
                 else -> Text(
-                    when { task == Task.TRIM -> "Keeps the original quality wherever it can"; task == Task.REVERSE -> "The reversed video has no sound"; v.hasAudio -> "Saved as an M4A file"; else -> "This video has no sound" },
+                    when { task == Task.REVERSE -> "The reversed video has no sound"; v.hasAudio -> "Saved as an M4A file"; else -> "This video has no sound" },
                     Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelMedium, color = Tone.muted, textAlign = TextAlign.Center,
                 )
             }
@@ -117,7 +123,7 @@ fun ConvertScreen(app: AppModel, screen: Screen.Convert) {
                 play.player.pause()
                 app.start(task.title) { p ->
                     when (task) {
-                        Task.TRIM -> Finished(Gallery.save(context, QuickTools.trim(context, uri, from, to, v.hasAudio, p), Gallery.Kind.VIDEO, "Trim"), Gallery.Kind.VIDEO)
+                        Task.TRIM -> null
                         Task.COMPRESS -> Finished(Gallery.save(context, QuickTools.compress(context, uri, side, bitrate, p), Gallery.Kind.VIDEO, "Small"), Gallery.Kind.VIDEO)
                         Task.SOUND -> Finished(Gallery.save(context, QuickTools.extractSound(context, uri, from, to, p), Gallery.Kind.AUDIO, "Sound"), Gallery.Kind.AUDIO)
                         Task.GIF -> Finished(Gallery.save(context, QuickTools.gif(context, uri, from, to, gifWidth, fps, p), Gallery.Kind.GIF, "Gif"), Gallery.Kind.GIF)
@@ -129,6 +135,34 @@ fun ConvertScreen(app: AppModel, screen: Screen.Convert) {
                     }
                 }
             }
+        }
+    }
+}
+
+/** Keeps a part of a video, or takes one out, at its original quality. */
+@Composable
+private fun QuickTrim(app: AppModel, uri: Uri) {
+    val context = LocalContext.current.applicationContext
+    var clip by remember { mutableStateOf<Clip?>(null) }
+    val play = rememberPlayback(uri)
+    LaunchedEffect(uri) { try { clip = MediaProbe.clip(context, uri) } catch (e: CancellationException) { throw e } catch (e: Exception) { app.message = e.message; app.back() } }
+    Column(Modifier.fillMaxSize()) {
+        StudioBar(Task.TRIM.title, { app.back() })
+        val c = clip
+        val s = remember(c) { c?.let { TrimState(it.sourceMs, it.fps) } }
+        PlayStage(play, Modifier.weight(1f).fillMaxWidth(), button = false) { if (s != null && !s.takeOut && (play.position < s.from || play.position >= s.to - 60)) play.seek(s.from) }
+        if (c == null || s == null) return@Column
+        TrimDesk(uri.toString(), s, play) {
+            val parts = keptParts(s.length, s.from, s.to, s.takeOut)
+            MainButton(if (s.takeOut) "Cut out" else "Trim", Modifier.fillMaxWidth(), enabled = parts.isNotEmpty()) {
+                play.player.pause()
+                app.start("Trimming the video") { p ->
+                    val cut = Project(name = "Trim", clips = parts.map { r -> c.copy(id = newId(), startMs = r.first, endMs = r.last) })
+                    val done = Exporter.export(context, cut, ExportOptions(shortSide = 0), p)
+                    Finished(Gallery.save(context, done.file, Gallery.Kind.VIDEO, "Trim"), Gallery.Kind.VIDEO, done.note)
+                }
+            }
+            Text("Keeps the original quality", Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelMedium, color = Tone.muted, textAlign = TextAlign.Center)
         }
     }
 }

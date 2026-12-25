@@ -28,6 +28,8 @@ data class VideoInfo(
     val isHdr: Boolean,
     val bitrate: Int,
     val frameRate: Float,
+    /** The kind of video inside, such as video/avc. */
+    val mime: String = "",
 )
 
 object MediaProbe {
@@ -67,12 +69,14 @@ object MediaProbe {
             val rot = int(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
             var hdr = false
             var fps = 30f
+            var mime = ""
             val x = MediaExtractor()
             try {
                 x.setDataSource(context, uri, null)
                 for (i in 0 until x.trackCount) {
                     val f = x.getTrackFormat(i)
                     if (f.getString(MediaFormat.KEY_MIME)?.startsWith("video/") != true) continue
+                    mime = f.getString(MediaFormat.KEY_MIME).orEmpty()
                     if (f.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
                         val t = f.getInteger(MediaFormat.KEY_COLOR_TRANSFER)
                         hdr = t == MediaFormat.COLOR_TRANSFER_HLG || t == MediaFormat.COLOR_TRANSFER_ST2084
@@ -87,7 +91,7 @@ object MediaProbe {
             return VideoInfo(
                 if (side) h else w, if (side) w else h, rot, ms,
                 r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes",
-                hdr, int(MediaMetadataRetriever.METADATA_KEY_BITRATE), fps.coerceIn(1f, 240f),
+                hdr, int(MediaMetadataRetriever.METADATA_KEY_BITRATE), fps.coerceIn(1f, 240f), mime,
             )
         } catch (e: UnreadableMediaException) {
             throw e

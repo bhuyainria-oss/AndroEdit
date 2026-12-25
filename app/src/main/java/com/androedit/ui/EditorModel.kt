@@ -65,7 +65,7 @@ import kotlin.math.roundToInt
 enum class Panel {
     CUT, SPEED, VOLUME, CROP, TURN, LOOKS, ADJUST, EFFECTS, TRANSITION, CANVAS, TEXT, STYLE, MOTION, STICKER, COVER, SOUND, VOICE,
     ZOOM, CUTOUT, OVERLAY, CAPTIONS, LIBRARY, TEMPLATE,
-    STEADY, FOLLOW, MASK, SPEAK, TITLES, FX_LAYER
+    STEADY, FOLLOW, MASK, SPEAK, TITLES, FX_LAYER, TIME
 }
 
 /** Which row of tools shows when nothing on the timeline is chosen. */
@@ -260,6 +260,9 @@ class EditorModel(private val app: Application, initial: Project, private val on
         built = null
         rebuild(now = true)
     }
+
+    /** Frees the video decoder for a screen that plays a file by itself. The preview starts again when it comes back. */
+    fun rest() { built = null; runCatching { player?.stop() } }
 
     fun release() {
         scope.cancel()
