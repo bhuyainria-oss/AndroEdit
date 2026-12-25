@@ -46,7 +46,7 @@ data class Template(val id: String, val name: String, val about: String, val pro
         fun from(p: Project, name: String) = Template(
             newId(), name, "Your template",
             p.copy(
-                clips = p.clips.map { it.copy(uri = "", cutout = it.cutout.copy(backUri = "", back = if (it.cutout.back == KeyBack.PICTURE) KeyBack.BLUR else it.cutout.back)) },
+                clips = p.clips.map { it.copy(uri = "", lut = "", before = null, steadied = false, smooth = false, cutout = it.cutout.copy(backUri = "", back = if (it.cutout.back == KeyBack.PICTURE) KeyBack.BLUR else it.cutout.back)) },
                 layers = p.layers.filter { it.kind == LayerKind.TEXT && !it.caption || it.kind == LayerKind.STICKER },
                 sounds = p.sounds.filter { it.uri.startsWith(BUILT_IN) },
             ), mine = true,
@@ -116,6 +116,44 @@ data class Template(val id: String, val name: String, val about: String, val pro
                     clips = List(8) { i -> zoom(slot(2250), if (i % 2 == 0) 1f else 1.14f, if (i % 2 == 0) 1.14f else 1f, y = if (i % 3 == 0) 0.53f else 0.48f).copy(look = "rose", transition = Transition.FADE, transitionMs = 600) },
                     layers = listOf(text("our story", 300, 2200) { it.copy(face = TypeFace.SCRIPT, motion = LayerMotion.FADE, size = 0.13f) }),
                     sounds = listOf(sound("open_sky", "Open sky", 20_000)),
+                )),
+                Template("title-sequence", "Title sequence", "Opening titles with a slow build", Project(
+                    ratio = Ratio.CINEMA, backdrop = Backdrop.FILL,
+                    clips = List(5) { i -> zoom(slot(60_000L / 90 * 4), if (i % 2 == 0) 1f else 1.12f, if (i % 2 == 0) 1.12f else 1f).copy(look = "slate", fx = VideoFx.VIGNETTE, fxStrength = 0.5f, transition = Transition.DISSOLVE, transitionMs = 900) },
+                    layers = listOf(text("A FILM BY YOU", 500, 4600) { it.copy(font = "asset:cinzel", spacing = 0.2f, size = 0.045f, motion = LayerMotion.FADE, motionOut = LayerMotion.FADE, motionMs = 900) },
+                        text("THE TITLE", 6000, 12_500) { it.copy(font = "asset:cinzel", spacing = 0.15f, size = 0.09f, color = 0xFFFFE9A8, color2 = 0xFFC98A1B, motion = LayerMotion.SHRINK, motionOut = LayerMotion.FADE, motionMs = 1200) }),
+                    sounds = listOf(sound("big_reveal", "Big reveal", 21_333)),
+                )),
+                Template("neon-run", "Neon run", "Night footage, glowing edges", Project(
+                    ratio = Ratio.TALL, backdrop = Backdrop.FILL,
+                    clips = listOf(4, 2, 2, 4, 2, 2, 4).mapIndexed { i, b -> slot(b * 600L) { it.copy(look = "night", fx = listOf(VideoFx.NEON, VideoFx.NONE, VideoFx.RUSH, VideoFx.SPLIT)[i % 4], fxStrength = 0.5f, transition = listOf(Transition.WARP, Transition.NONE, Transition.PUSH)[i % 3], transitionMs = 400) } },
+                    layers = listOf(text("after dark", 300, 2400) { it.copy(font = "asset:pacifico", glow = 0xFFE84D8A, shadow = false, size = 0.15f, motion = LayerMotion.FADE, loop = LoopMotion.FLOAT) }),
+                    sounds = listOf(sound("neon_mile", "Neon mile", 19_200)),
+                )),
+                Template("sunny-day", "Sunny day", "Bright, bouncy and light", Project(
+                    ratio = Ratio.TALL, backdrop = Backdrop.COLOUR, backColor = 0xFFFFC940,
+                    clips = List(6) { i -> zoom(slot(2143), 0.86f, 0.92f).copy(look = "honey", mask = Mask(MaskShape.RECT, size = 1f, feather = 0f), transition = listOf(Transition.PUSH, Transition.IRIS, Transition.PUSH_UP)[i % 3], transitionMs = 500) },
+                    layers = listOf(text("good times", 200, 2100) { it.copy(font = "asset:shrikhand", outline = 0xFF4A2618, size = 0.14f, y = 0.16f, motion = LayerMotion.BOUNCE, motionOut = LayerMotion.DROP) }),
+                    sounds = listOf(sound("sunny_walk", "Sunny walk", 17_143)),
+                )),
+                Template("sports-hype", "Sports hype", "Quick cuts at 170 beats a minute", Project(
+                    ratio = Ratio.WIDE, backdrop = Backdrop.FILL,
+                    clips = listOf(8, 4, 2, 2, 4, 4, 2, 2, 8).mapIndexed { i, b -> slot(b * 60_000L / 170) { it.copy(look = "brick", curve = if (b == 8) SpeedShape.BULLET.points else emptyList(), fx = if (b == 2) VideoFx.SHAKE else VideoFx.NONE, fxStrength = 0.5f, transition = if (b == 4) Transition.ZOOM else Transition.NONE, transitionMs = 250) } },
+                    layers = listOf(text("GAME DAY", 100, 2700) { it.copy(font = "asset:anton", size = 0.16f, motion = LayerMotion.SHRINK, motionMs = 250, motionOut = LayerMotion.SLIDE_RIGHT) }),
+                    sounds = listOf(sound("rush_hour", "Rush hour", 11_294), sound("whip", "Whip", 300, at = 2_650, loop = false)),
+                )),
+                Template("recipe", "Recipe steps", "Four steps with captions", Project(
+                    ratio = Ratio.PORTRAIT, backdrop = Backdrop.BLUR,
+                    clips = List(5) { i -> zoom(slot(3000), 1f, 1.06f).copy(look = "market", transition = Transition.WIPE, transitionMs = 400) },
+                    layers = listOf("Dish name", "1. First step", "2. Second step", "3. Third step", "Enjoy!").mapIndexed { i, t ->
+                        text(t, i * 3000L + 200, i * 3000L + 2900) { it.copy(font = "asset:baloo", y = if (i == 0) 0.5f else 0.86f, size = if (i == 0) 0.13f else 0.07f, background = if (i == 0) 0 else 0xFFFFFFFF, color = if (i == 0) 0xFFFFFFFF else 0xFF17181C, motion = LayerMotion.RISE, motionOut = LayerMotion.FADE) } },
+                    sounds = listOf(sound("sunny_walk", "Sunny walk", 17_143, volume = 0.5f)),
+                )),
+                Template("old-reel", "Old reel", "A silent film, scratches and all", Project(
+                    ratio = Ratio.CLASSIC, backdrop = Backdrop.BLACK,
+                    clips = List(5) { slot(2800) { it.copy(look = "sepia", fx = VideoFx.OLD_FILM, fxStrength = 0.7f, transition = Transition.IRIS, transitionMs = 700) } },
+                    layers = listOf(text("The Adventure\nBegins", 200, 2500) { it.copy(font = "asset:playfair", size = 0.1f, color = 0xFFF4DCC0, motion = LayerMotion.FADE, motionOut = LayerMotion.FADE) }),
+                    sounds = listOf(sound("slow_sunday", "Slow Sunday", 12_000)),
                 )),
             )
         }

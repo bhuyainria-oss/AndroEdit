@@ -29,6 +29,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material3.Icon
@@ -53,6 +55,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -71,6 +74,8 @@ import androidx.compose.ui.zIndex
 import com.androedit.model.Clip
 import com.androedit.model.Layer
 import com.androedit.model.LayerKind
+import com.androedit.model.Looks
+import com.androedit.model.VideoFx
 import com.androedit.model.Sound
 import com.androedit.model.Transition
 import com.androedit.model.dropIndex
@@ -189,15 +194,11 @@ fun Timeline(model: EditorModel, onAddClip: () -> Unit, modifier: Modifier = Mod
         Column(Modifier.fillMaxSize().horizontalScroll(scroll).padding(horizontal = half)) {
             Ruler(project.durationMs, dpPerSecond, total)
             Row(Modifier.height(58.dp).alpha(if (holding >= 0) 0f else 1f), verticalAlignment = Alignment.CenterVertically) {
+                if (project.clips.any { it.hasAudio }) MuteAll(model)
                 project.clips.forEachIndexed { i, c ->
                     ClipBar(model, c, pxPerMs, (model.pick as? Pick.OfClip)?.id == c.id)
                     if (i < project.clips.lastIndex) Joint(c.transition) { model.pick = Pick.OfClip(c.id); model.panel = Panel.TRANSITION }
                 }
-                Box(
-                    Modifier.floating(48.dp).offset(x = 14.dp).clip(MaterialTheme.shapes.medium).background(Tone.paper).clickable(onClick = onAddClip)
-                        .semantics { contentDescription = "Add a clip" },
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Rounded.Add, null, tint = Tone.ink) }
             }
             Column(Modifier.width(max(total.value, 1f).dp).verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (row in lanes(project.layers, { it.startMs }, { it.endMs })) {
@@ -210,7 +211,26 @@ fun Timeline(model: EditorModel, onAddClip: () -> Unit, modifier: Modifier = Mod
         }
         model.snapLine?.let { ms -> Canvas(Modifier.fillMaxSize()) { val x = size.width / 2 - scroll.value + ms * pxPerMs; drawLine(Tone.paper, Offset(x, 0f), Offset(x, size.height), 1.5.dp.toPx()) } }
         Playhead(Modifier.align(Alignment.TopCenter))
+        // Always within reach, wherever the timeline is.
+        Box(
+            Modifier.align(Alignment.TopEnd).padding(top = 31.dp, end = 10.dp).size(44.dp).clip(MaterialTheme.shapes.medium).background(Tone.paper).clickable(onClick = onAddClip)
+                .semantics { contentDescription = "Add a clip" },
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Rounded.Add, null, tint = Tone.ink) }
         if (holding in project.clips.indices) ReorderRow(project.clips, holding, dropAt.coerceIn(project.clips.indices), finger, Modifier.offset(y = 20.dp).background(Tone.ink))
+    }
+}
+
+/** Sits just before the first clip and scrolls away with it. */
+@Composable
+private fun MuteAll(model: EditorModel) {
+    val muted = model.allMuted
+    Column(
+        Modifier.floating(56.dp).offset(x = (-68).dp).clip(MaterialTheme.shapes.small).clickable { model.muteAll() },
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp, null, Modifier.size(20.dp), tint = if (muted) Tone.pencil else Tone.paper)
+        Text(if (muted) "Unmute" else "Mute clips", style = MaterialTheme.typography.labelSmall, color = Tone.muted, maxLines = 1, softWrap = false)
     }
 }
 
@@ -277,13 +297,22 @@ private fun ClipBar(model: EditorModel, clip: Clip, pxPerMs: Float, selected: Bo
                 Thumb(clip.uri, if (clip.isImage) 0 else at / 1000 * 1000, Modifier.width(each).fillMaxHeight(), clip.isImage)
             }
         }
+        if (clip.hasAudio) {
+            LaunchedEffect(clip.uri) { model.loadPeaks(clip.uri) }
+            Canvas(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(17.dp)) {
+                drawRect(Color(0x80000000))
+                // Louder sound is drawn taller, up to the top of the strip.
+                wave(model.peaks[clip.uri], clip.sourceMs, Color(0xD9F1EDE6), clip.volume.coerceIn(0f, 2f)) { x -> clip.startMs + clip.time.toSource((x / pxPerMs).toLong()) }
+            }
+        }
         val tags = listOfNotNull(
             if (clip.uri in model.missing) "File missing" else null,
             if (!clip.steady) "Curve" else if (clip.speed != 1f) "%.2gx".format(clip.speed) else null,
             if (clip.hasAudio && clip.volume <= 0f) "Muted" else null,
+            if (clip.steadied) "Steady" else null,
         )
         if (tags.isNotEmpty()) Text(
-            tags.joinToString(" · "), Modifier.align(Alignment.BottomStart).padding(5.dp).background(Color(0xB3000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
+            tags.joinToString(", "), Modifier.align(Alignment.TopStart).padding(5.dp).background(Color(0xB3000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
             style = MaterialTheme.typography.labelSmall, maxLines = 1,
         )
         if (clip.poses.isNotEmpty()) Diamonds(clip.poses.filter { it.atMs in clip.startMs..clip.endMs }.map { clip.time.toTimeline(it.atMs - clip.startMs) }, pxPerMs, Modifier.matchParentSize())
@@ -333,24 +362,25 @@ private fun Diamonds(at: List<Long>, pxPerMs: Float, modifier: Modifier) {
 @Composable
 private fun LayerBar(model: EditorModel, layer: Layer, pxPerMs: Float) {
     val selected = (model.pick as? Pick.OfLayer)?.id == layer.id
-    val tone = when (layer.kind) { LayerKind.COVER -> Tone.cover; LayerKind.VIDEO -> Tone.film; else -> if (layer.caption) Tone.speech else Tone.words }
+    val tone = when (layer.kind) { LayerKind.COVER -> Tone.cover; LayerKind.FX -> Tone.effect; LayerKind.VIDEO -> Tone.film; else -> if (layer.caption) Tone.speech else Tone.words }
     val label = when (layer.kind) {
         LayerKind.COVER -> if (layer.keys.isEmpty()) "Cover" else "Face cover"
         LayerKind.IMAGE -> if (layer.uri in model.missing) "File missing" else "Picture"
         LayerKind.VIDEO -> if (layer.uri in model.missing) "File missing" else "Video"
+        LayerKind.FX -> listOfNotNull(layer.fx.label.takeIf { layer.fx != VideoFx.NONE }, layer.look.takeIf { it != Looks.ORIGINAL }?.let { id -> Looks.all.find { it.id == id }?.label }).joinToString(" and ").ifEmpty { "Effect" }
         else -> layer.text.replace('\n', ' ')
     }
     Bar(
         model, layer.startMs, layer.endMs - layer.startMs, pxPerMs, tone, selected, label,
         onPick = { model.pick = if (selected) null else Pick.OfLayer(layer.id); model.panel = null },
         onDrag = { edge, by, reach -> model.dragLayer(layer.id, edge, by, reach) },
-    ) { if (layer.poses.isNotEmpty()) Diamonds(layer.poses.filter { layer.visibleAt(it.atMs) }.map { it.atMs - layer.startMs }, pxPerMs, Modifier.fillMaxSize()) }
+    ) { if (layer.poses.isNotEmpty() && !layer.tracked) Diamonds(layer.poses.filter { layer.visibleAt(it.atMs) }.map { it.atMs - layer.startMs }, pxPerMs, Modifier.fillMaxSize()) }
 }
 
 @Composable
 private fun SoundBar(model: EditorModel, sound: Sound, pxPerMs: Float) {
     val selected = (model.pick as? Pick.OfSound)?.id == sound.id
-    LaunchedEffect(sound.uri) { model.loadPeaks(sound) }
+    LaunchedEffect(sound.uri) { model.loadPeaks(sound.uri) }
     val peaks = model.peaks[sound.uri]
     val room = max(1L, model.project.durationMs - sound.atMs)
     Bar(
@@ -358,17 +388,27 @@ private fun SoundBar(model: EditorModel, sound: Sound, pxPerMs: Float) {
         onPick = { model.pick = if (selected) null else Pick.OfSound(sound.id); model.panel = null },
         onDrag = { edge, by, reach -> model.dragSound(sound.id, edge, by, reach) },
     ) {
-        if (peaks != null && peaks.isNotEmpty()) Canvas(Modifier.fillMaxSize()) {
-            val step = 3.dp.toPx()
-            var x = 0f
-            while (x < size.width) {
-                val ms = sound.startMs + (x / pxPerMs).toLong() % max(1, sound.durationMs)
-                val v = peaks[(ms * peaks.size / max(1, sound.sourceMs)).toInt().coerceIn(0, peaks.lastIndex)]
-                val h = max(1f, v * size.height * 0.8f)
-                drawLine(Tone.ink.copy(alpha = 0.35f), Offset(x, (size.height - h) / 2), Offset(x, (size.height + h) / 2), 1.5.dp.toPx())
-                x += step
+        Canvas(Modifier.fillMaxSize()) {
+            wave(peaks, sound.sourceMs, Tone.ink.copy(alpha = 0.35f), sound.volume.coerceIn(0f, 2f), centred = true) { x -> sound.startMs + (x / pxPerMs).toLong() % max(1, sound.durationMs) }
+            if (sound.beats.isNotEmpty()) {
+                val r = 2.2.dp.toPx()
+                for (b in sound.beatsAt(sound.atMs + room)) drawCircle(Tone.paper, r, Offset((b - sound.atMs) * pxPerMs, size.height - r - 1.dp.toPx()))
             }
         }
+    }
+}
+
+/** Bars for the loudness at each place. [sourceAt] turns pixels into a position in the file. */
+private fun DrawScope.wave(peaks: FloatArray?, sourceMs: Long, colour: Color, gain: Float, centred: Boolean = false, sourceAt: (Float) -> Long) {
+    if (peaks == null || peaks.isEmpty()) return
+    val step = 3.dp.toPx()
+    var x = step / 2
+    while (x < size.width) {
+        val v = peaks[(sourceAt(x) * peaks.size / max(1, sourceMs)).toInt().coerceIn(0, peaks.lastIndex)] * gain
+        val h = max(1f, min(1f, v) * size.height * 0.86f)
+        if (centred) drawLine(colour, Offset(x, (size.height - h) / 2), Offset(x, (size.height + h) / 2), 1.5.dp.toPx())
+        else drawLine(colour, Offset(x, size.height - h), Offset(x, size.height), 1.5.dp.toPx())
+        x += step
     }
 }
 

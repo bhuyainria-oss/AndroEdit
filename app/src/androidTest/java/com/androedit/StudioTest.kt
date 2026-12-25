@@ -216,7 +216,7 @@ class StudioTest {
             assertEquals(p.durationMs.toDouble(), out.durationMs.toDouble(), 250.0)
             assertTrue(out.hasAudio)
         }
-        assertEquals(20, Sounds.list(context).size)
+        assertEquals(41, Sounds.list(context).size)
     }
 
     @Test fun draftsSurviveDeletedOriginals() = runBlocking {
@@ -255,7 +255,8 @@ class StudioTest {
 
     private fun tap(text: String) {
         ui.waitForIdle()
-        val node = ui.onAllNodesWithText(text).onFirst()
+        val byText = ui.onAllNodesWithText(text)
+        val node = (if (byText.fetchSemanticsNodes().isNotEmpty()) byText else ui.onAllNodes(hasContentDescription(text))).onFirst()
         runCatching { node.performScrollTo() }  // some buttons sit outside any scrolling row
         node.performClick()
     }
@@ -292,7 +293,8 @@ class StudioTest {
         tap("Background"); tap("Green screen"); shot("s4_green_screen"); tap("Off"); tap("Done")
         ui.onNodeWithText("Video").performClick()
 
-        for ((tool, name) in listOf("Sounds" to "s5_sounds", "Captions" to "s6_captions", "Template" to "s7_template")) { tap(tool); shot(name); tap("Done") }
+        tap("Audio"); tap("Sounds"); shot("s5_sounds"); tap("Done"); tap("Back to all tools")
+        for ((tool, name) in listOf("Captions" to "s6_captions", "Template" to "s7_template")) { tap(tool); shot(name); tap("Done") }
 
         // Press and hold the first clip, then carry it past the second.
         val y = ui.onNode(hasContentDescription("Transition: None")).fetchSemanticsNode().boundsInRoot.center.y

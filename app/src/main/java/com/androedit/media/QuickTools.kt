@@ -182,7 +182,7 @@ object QuickTools {
                             val b = f.boundingBox
                             ClipGeometry.toCanvas(
                                 clip, project, b.exactCenterX() / picture.width, b.exactCenterY() / picture.height,
-                                b.width() * 1.25f / picture.width, b.height() * 1.35f / picture.height, start + at,
+                                b.width() * 1.25f / picture.width, b.height() * 1.35f / picture.height, start + at, at,
                             )
                         }
                     }
@@ -246,7 +246,8 @@ object PictureCutout {
 
 /** Maps positions in a source frame to positions on the project canvas. */
 object ClipGeometry {
-    fun toCanvas(clip: Clip, project: Project, cx: Float, cy: Float, w: Float, h: Float, atMs: Long): CoverKey {
+    /** [intoMs] is the time within the clip, for its keyframes. */
+    fun toCanvas(clip: Clip, project: Project, cx: Float, cy: Float, w: Float, h: Float, atMs: Long, intoMs: Long = 0): CoverKey {
         var x = (cx - clip.crop.left) / clip.crop.width
         var y = (cy - clip.crop.top) / clip.crop.height
         var bw = w / clip.crop.width
@@ -259,12 +260,43 @@ object ClipGeometry {
             270 -> { val t = x; x = y; y = 1 - t }
         }
         if (clip.rotation % 180 != 0) { val t = bw; bw = bh; bh = t }
+        val (fx, fy) = fit(clip, project)
+        val p = clip.poseAt(intoMs)
+        val a = Math.toRadians(p.rotation.toDouble())
+        val dx = (x - 0.5f) * fx * project.aspect
+        val dy = (y - 0.5f) * fy
+        val rx = (dx * kotlin.math.cos(a) - dy * kotlin.math.sin(a)).toFloat() * p.size
+        val ry = (dx * kotlin.math.sin(a) + dy * kotlin.math.cos(a)).toFloat() * p.size
+        return CoverKey(atMs, p.x + rx / project.aspect, p.y + ry, bw * fx * p.size, bh * fy * p.size)
+    }
+
+    private fun fit(clip: Clip, project: Project): Pair<Float, Float> {
         val shape = clip.shownWidth.toFloat() / max(1, clip.shownHeight)
         val canvas = project.aspect
         val fill = project.backdrop == com.androedit.model.Backdrop.FILL
-        val fx = if (fill) max(1f, shape / canvas) else min(1f, shape / canvas)
-        val fy = if (fill) max(1f, canvas / shape) else min(1f, canvas / shape)
-        return CoverKey(atMs, (x - 0.5f) * fx + 0.5f, (y - 0.5f) * fy + 0.5f, bw * fx, bh * fy)
+        return (if (fill) max(1f, shape / canvas) else min(1f, shape / canvas)) to (if (fill) max(1f, canvas / shape) else min(1f, canvas / shape))
+    }
+
+    /** From a place on the canvas back to the clip's own picture. */
+    fun toSource(clip: Clip, project: Project, k: CoverKey, intoMs: Long): CoverKey {
+        val (fx, fy) = fit(clip, project)
+        val p = clip.poseAt(intoMs)
+        val a = Math.toRadians(-p.rotation.toDouble())
+        val dx = (k.x - p.x) * project.aspect
+        val dy = k.y - p.y
+        var x = ((dx * kotlin.math.cos(a) - dy * kotlin.math.sin(a)) / p.size / project.aspect / fx + 0.5).toFloat()
+        var y = ((dx * kotlin.math.sin(a) + dy * kotlin.math.cos(a)) / p.size / fy + 0.5).toFloat()
+        var w = k.w / p.size / fx
+        var h = k.h / p.size / fy
+        if (clip.rotation % 180 != 0) { val t = w; w = h; h = t }
+        when (clip.rotation) {
+            90 -> { val t = x; x = y; y = 1 - t }
+            180 -> { x = 1 - x; y = 1 - y }
+            270 -> { val t = x; x = 1 - y; y = t }
+        }
+        if (clip.flipH) x = 1 - x
+        if (clip.flipV) y = 1 - y
+        return CoverKey(k.atMs, clip.crop.left + x * clip.crop.width, clip.crop.top + y * clip.crop.height, w * clip.crop.width, h * clip.crop.height)
     }
 }
 

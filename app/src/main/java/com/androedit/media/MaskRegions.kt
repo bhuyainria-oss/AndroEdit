@@ -117,8 +117,8 @@ object MaskRegions {
     }
 
     /** Frames to search each way, limited by memory. */
-    fun window(regions: List<MaskRegion>, budgetBytes: Long = 140L * 1024 * 1024): Int {
+    fun window(regions: List<MaskRegion>, budgetBytes: Long = 210L * 1024 * 1024): Int {
         val perFrame = regions.sumOf { it.w.toLong() * it.h * 9 / 2 }
-        return (budgetBytes / max(1, perFrame) / 2).toInt().coerceIn(6, 45)
+        return (budgetBytes / max(1, perFrame) / 2).toInt().coerceIn(6, 68)
     }
 }

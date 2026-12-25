@@ -88,16 +88,16 @@ fun ConvertScreen(app: AppModel, screen: Screen.Convert) {
             val bitrate = min(Exporter.bitrate(target, long, v.frameRate, options), max(300_000, (v.bitrate * 0.9f).toInt()))
             when (task) {
                 Task.COMPRESS -> {
-                    Options { listOf(360, 480, 720, 1080).filter { it <= shortest || it == 360 }.forEach { s -> Choice("${s}p", side == s) { side = s } } }
+                    Options { listOf(240, 360, 480, 720, 1080, 1440, 2160).filter { it <= shortest || it == 240 }.forEach { s -> Choice("${s}p", side == s) { side = s } } }
                     Options { Quality.entries.forEach { q -> Choice(q.label, quality == q) { quality = q } } }
                     val before = v.bitrate / 8L * v.durationMs / 1000
                     val after = (bitrate + 128_000L) / 8 * v.durationMs / 1000
                     Text("${fileSize(before)} now, about ${fileSize(after)} after", style = MaterialTheme.typography.bodyMedium.tabular, color = Tone.muted)
                 }
                 Task.GIF -> {
-                    Options { listOf(320, 480, 640).forEach { w -> Choice("$w px wide", gifWidth == w) { gifWidth = w } } }
-                    Options { listOf(8, 12, 20).forEach { f -> Choice("$f frames/s", fps == f) { fps = f } } }
-                    if (to - from > 15_000) Text("GIFs longer than 15 seconds get very large. Choose a shorter part.", style = MaterialTheme.typography.bodyMedium, color = Tone.alert)
+                    Options { listOf(240, 320, 480, 640, 800).forEach { w -> Choice("$w px wide", gifWidth == w) { gifWidth = w } } }
+                    Options { listOf(6, 8, 12, 15, 20, 25).forEach { f -> Choice("$f frames/s", fps == f) { fps = f } } }
+                    if (to - from > 25_000) Text("GIFs longer than 25 seconds get very large. Choose a shorter part.", style = MaterialTheme.typography.bodyMedium, color = Tone.alert)
                 }
                 Task.TRIM -> Text("Cuts without re-encoding wherever it can, so quality stays the same.", style = MaterialTheme.typography.bodyMedium, color = Tone.muted)
                 Task.REVERSE -> Text("The reversed video has no sound. You can add music in the editor.", style = MaterialTheme.typography.bodyMedium, color = Tone.muted)
@@ -120,7 +120,7 @@ fun ConvertScreen(app: AppModel, screen: Screen.Convert) {
                         }
                     }
                 },
-                Modifier.fillMaxWidth().height(52.dp), enabled = (task != Task.SOUND || v.hasAudio) && (task != Task.GIF || to - from <= 15_000),
+                Modifier.fillMaxWidth().height(52.dp), enabled = (task != Task.SOUND || v.hasAudio) && (task != Task.GIF || to - from <= 25_000),
             ) { Text(task.action) }
         }
     }

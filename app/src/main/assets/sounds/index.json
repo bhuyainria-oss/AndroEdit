@@ -80,6 +80,91 @@
   "ms": 2020
  },
  {
+  "id": "laser",
+  "name": "Laser",
+  "ms": 320
+ },
+ {
+  "id": "coin",
+  "name": "Coin",
+  "ms": 490
+ },
+ {
+  "id": "blip",
+  "name": "Blip",
+  "ms": 110
+ },
+ {
+  "id": "thud",
+  "name": "Thud",
+  "ms": 350
+ },
+ {
+  "id": "rain",
+  "name": "Rain",
+  "ms": 5000
+ },
+ {
+  "id": "wind",
+  "name": "Wind",
+  "ms": 5000
+ },
+ {
+  "id": "sea",
+  "name": "Waves",
+  "ms": 6000
+ },
+ {
+  "id": "heartbeat",
+  "name": "Heartbeat",
+  "ms": 2400
+ },
+ {
+  "id": "clock",
+  "name": "Clock",
+  "ms": 2000
+ },
+ {
+  "id": "drumroll",
+  "name": "Drum roll",
+  "ms": 2400
+ },
+ {
+  "id": "applause",
+  "name": "Applause",
+  "ms": 4000
+ },
+ {
+  "id": "drop",
+  "name": "Water drop",
+  "ms": 460
+ },
+ {
+  "id": "gong",
+  "name": "Gong",
+  "ms": 4320
+ },
+ {
+  "id": "scratch",
+  "name": "Scratch",
+  "ms": 320
+ },
+ {
+  "id": "whip",
+  "name": "Whip",
+  "ms": 300
+ },
+ {
+  "id": "static",
+  "name": "Static",
+  "ms": 1200
+ },
+ {
+  "id": "countdown",
+  "name": "Countdown",
+  "ms": 3600
+ },
+ {
   "id": "night_drive",
   "name": "Night drive",
   "ms": 16000,
@@ -102,5 +187,29 @@
   "name": "Open sky",
   "ms": 20000,
   "bpm": 96
+ },
+ {
+  "id": "neon_mile",
+  "name": "Neon mile",
+  "ms": 19200,
+  "bpm": 100
+ },
+ {
+  "id": "sunny_walk",
+  "name": "Sunny walk",
+  "ms": 17143,
+  "bpm": 112
+ },
+ {
+  "id": "big_reveal",
+  "name": "Big reveal",
+  "ms": 21333,
+  "bpm": 90
+ },
+ {
+  "id": "rush_hour",
+  "name": "Rush hour",
+  "ms": 11294,
+  "bpm": 170
  }
 ]

@@ -28,16 +28,29 @@ data class Adjust(
     val warmth: Float = 0f,
     val tint: Float = 0f,
     val fade: Float = 0f,
+    val exposure: Float = 0f,
+    val highlights: Float = 0f,
+    val shadows: Float = 0f,
+    val vibrance: Float = 0f,
+    /** From 0 to 1. */
+    val sharpness: Float = 0f,
+    val vignette: Float = 0f,
 )
 
-enum class Transition(val label: String) {
-    NONE("None"), FADE("Fade"), FLASH("Flash"), ZOOM("Zoom"), SLIDE("Slide"), BLUR("Blur"), SPIN("Spin")
+/** [blends] marks the ones that show both clips at once. */
+enum class Transition(val label: String, val blends: Boolean = false) {
+    NONE("None"), FADE("Fade to black"), FLASH("Flash"), ZOOM("Zoom"), SLIDE("Slide"), BLUR("Blur"), SPIN("Spin"),
+    DISSOLVE("Dissolve", true), WIPE("Wipe", true), WIPE_UP("Wipe up", true), PUSH("Push", true), PUSH_UP("Push up", true),
+    IRIS("Circle", true), CLOCK("Clock", true), BLINDS("Blinds", true), MOSAIC("Mosaic", true), MELT("Melt", true), WARP("Warp", true), SPLIT("Split open", true)
 }
 
-enum class VideoFx(val label: String) {
-    NONE("None"), VIGNETTE("Vignette"), GRAIN("Film grain"), GLITCH("Glitch"), VHS("Tape"), SPLIT("RGB split"),
-    SHAKE("Shake"), PULSE("Pulse"), MIRROR("Mirror"), KALEIDO("Kaleido"), PIXEL("Pixelate"), SOFT("Soft glow"),
-    SHARPEN("Sharpen"), SKETCH("Sketch"), INVERT("Invert"), LETTERBOX("Cinema bars")
+enum class VideoFx(val label: String, val group: String) {
+    NONE("None", ""), VIGNETTE("Vignette", "Light"), GRAIN("Film grain", "Retro"), GLITCH("Glitch", "Digital"), VHS("Tape", "Retro"), SPLIT("RGB split", "Digital"),
+    SHAKE("Shake", "Motion"), PULSE("Pulse", "Motion"), MIRROR("Mirror", "Shape"), KALEIDO("Kaleido", "Shape"), PIXEL("Pixelate", "Digital"), SOFT("Soft glow", "Light"),
+    SHARPEN("Sharpen", "Light"), SKETCH("Sketch", "Art"), INVERT("Invert", "Art"), LETTERBOX("Cinema bars", "Shape"),
+    RUSH("Zoom blur", "Motion"), WAVES("Waves", "Motion"), LEAK("Light leak", "Light"), CRT("Old TV", "Retro"), POSTER("Poster", "Art"), HALFTONE("Comic dots", "Art"),
+    NEON("Neon edges", "Digital"), FISHEYE("Fisheye", "Shape"), STROBE("Strobe", "Motion"), SNOW("Snow", "Light"), TILT("Miniature", "Shape"), OLD_FILM("Old film", "Retro"),
+    QUAD("Four mirrors", "Shape"), DREAM("Dream", "Light"), HEAT("Heat haze", "Motion"), THERMAL("Heat map", "Art"),
 }
 
 /** Where something sits at one moment. Positions in between are eased. */
@@ -47,7 +60,8 @@ data class Pose(
 )
 
 object Poses {
-    fun at(keys: List<Pose>, ms: Long): Pose? {
+    /** With [even], movement between keys keeps a steady pace, as a path that follows something needs. */
+    fun at(keys: List<Pose>, ms: Long, even: Boolean = false): Pose? {
         if (keys.isEmpty()) return null
         val i = keys.indexOfLast { it.atMs <= ms }
         if (i < 0) return keys.first()
@@ -55,7 +69,7 @@ object Poses {
         val a = keys[i]
         val b = keys[i + 1]
         val t = (ms - a.atMs).toFloat() / max(1, b.atMs - a.atMs)
-        val e = t * t * (3 - 2 * t)
+        val e = if (even) t else t * t * (3 - 2 * t)
         fun mix(p: Float, q: Float) = p + (q - p) * e
         // Size is mixed by ratio, so a zoom looks equally fast all the way through.
         return Pose(ms, mix(a.x, b.x), mix(a.y, b.y), a.size * (b.size / a.size).pow(e), mix(a.rotation, b.rotation), mix(a.opacity, b.opacity))
@@ -82,6 +96,58 @@ data class Cutout(
     val backUri: String = "",
 )
 
+enum class MaskShape(val label: String) {
+    NONE("Off"), RECT("Box"), OVAL("Circle"), LINE("Split"), BAND("Band"), HEART("Heart"), STAR("Star"), DIAMOND("Diamond"), HEXAGON("Hexagon")
+}
+
+/** Shows only part of a picture. Everything is in fractions of that picture; [size] is measured against its shorter side. */
+@Serializable
+data class Mask(
+    val shape: MaskShape = MaskShape.NONE, val x: Float = 0.5f, val y: Float = 0.5f, val size: Float = 0.6f, val stretch: Float = 1f,
+    val rotation: Float = 0f, val feather: Float = 0.05f, val invert: Boolean = false,
+) {
+    /** How much shows at a point, from 0 to 1. [aspect] is width over height. The GPU version in MASK_GLSL must match. */
+    fun at(u: Float, v: Float, aspect: Float): Float {
+        if (shape == MaskShape.NONE) return 1f
+        val short = min(1f, aspect)
+        val px = (u - x) * aspect / short
+        val py = (v - y) / short
+        val a = Math.toRadians(rotation.toDouble())
+        val c = kotlin.math.cos(a).toFloat()
+        val s = kotlin.math.sin(a).toFloat()
+        val half = size / 2
+        val qx = (c * px + s * py) / half / stretch
+        val qy = (-s * px + c * py) / half
+        val d = when (shape) {
+            MaskShape.RECT -> max(abs(qx), abs(qy))
+            MaskShape.OVAL -> kotlin.math.hypot(qx, qy)
+            MaskShape.LINE -> 1 + qy
+            MaskShape.BAND -> abs(qy)
+            MaskShape.DIAMOND -> abs(qx) + abs(qy)
+            MaskShape.HEXAGON -> max(abs(qx), abs(qx) * 0.5f + abs(qy) * 0.8660254f)
+            MaskShape.HEART -> {
+                val hx = abs(qx) * 1.15f
+                val hy = -qy * 1.15f + 0.15f
+                val top = hy - 0.62f * kotlin.math.sqrt(hx)
+                kotlin.math.sqrt(hx * hx + top * top)
+            }
+            else -> {
+                // Five points
+                val angle = kotlin.math.atan2(qx, -qy)
+                val part = 6.2831855f / 5
+                val t = abs(angle - part * kotlin.math.floor(angle / part + 0.5f))
+                // The straight edge from a tip to the valley beside it.
+                val edge = 0.46f * 0.58778525f / (0.46f * kotlin.math.sin(part / 2 - t) + kotlin.math.sin(t))
+                kotlin.math.hypot(qx, qy) / edge
+            }
+        }
+        val soft = max(0.004f, feather) * 1.5f
+        val t = ((1 + soft - d) / (2 * soft)).coerceIn(0f, 1f)
+        val show = t * t * (3 - 2 * t)
+        return if (invert) 1 - show else show
+    }
+}
+
 /** One point on a speed curve: [at] runs from 0 to 1 through the clip. */
 @Serializable
 data class CurvePoint(val at: Float, val speed: Float)
@@ -92,7 +158,11 @@ enum class SpeedShape(val label: String, val speeds: List<Float>) {
     MOMENT("Slow moment", listOf(3f, 1.5f, 0.35f, 1.5f, 3f)),
     BURST("Fast middle", listOf(0.6f, 1.5f, 5f, 1.5f, 0.6f)),
     PULSE("Pulse", listOf(3f, 0.6f, 3f, 0.6f, 3f)),
-    LAND("Rush, then settle", listOf(6f, 4f, 1f, 1f, 1f));
+    LAND("Rush, then settle", listOf(6f, 4f, 1f, 1f, 1f)),
+    BULLET("Bullet time", listOf(5f, 5f, 0.2f, 5f, 5f)),
+    HEARTBEAT("Heartbeat", listOf(1f, 3f, 0.5f, 3f, 0.5f, 3f, 1f)),
+    LAUNCH("Launch", listOf(0.3f, 0.3f, 0.5f, 5f, 8f)),
+    STAIRS("Steps", listOf(0.5f, 0.5f, 1f, 1f, 2f, 2f, 4f, 4f));
 
     val points get() = speeds.mapIndexed { i, v -> CurvePoint(i / (speeds.size - 1f), v) }
 }
@@ -117,7 +187,7 @@ class TimeMap(private val spanMs: Long, speed: Float, curve: List<CurvePoint>) {
     }
 
     companion object {
-        const val STEPS = 40
+        const val STEPS = 60
         fun speedAt(curve: List<CurvePoint>, at: Float): Float {
             val i = curve.indexOfLast { it.at <= at }
             if (i < 0) return curve.first().speed
@@ -175,6 +245,18 @@ data class Clip(
     val cutout: Cutout = Cutout(),
     /** Noise removal, from 0 (off) to 1. */
     val denoise: Float = 0f,
+    val curves: Curves = Curves(),
+    /** Eight colour ranges, or none when nothing was changed. */
+    val bands: List<Band> = emptyList(),
+    /** A colour table (.cube) the user brought in. */
+    val lut: String = "",
+    val mask: Mask = Mask(),
+    val voice: VoiceFx = VoiceFx.NONE,
+    val vocals: Vocals = Vocals.ALL,
+    /** The clip as it was before it was steadied or smoothed, so that can be taken back. */
+    val before: Clip? = null,
+    val steadied: Boolean = false,
+    val smooth: Boolean = false,
 ) {
     val sourceSpanMs get() = endMs - startMs
     @Transient private var timeCache: TimeMap? = null
@@ -190,14 +272,50 @@ data class Clip(
         return if (poses.isEmpty()) copy(place = next) else copy(poses = Poses.put(poses, next))
     }
 
+    /** Swaps in [file], a steadied rendering of exactly the part in use. Every edit stays on the same moment. */
+    fun steadiedAs(file: String, lengthMs: Long, sound: Boolean): Clip = copy(
+        uri = file, sourceMs = lengthMs, startMs = 0, endMs = min(sourceSpanMs, lengthMs), hasAudio = sound,
+        poses = poses.map { it.copy(atMs = it.atMs - startMs) }, before = this, steadied = true,
+    )
+
+    /** Swaps in [file], which already plays at the clip's slowed-down speed. */
+    fun smoothedAs(file: String, lengthMs: Long, newFps: Float, sound: Boolean): Clip = copy(
+        uri = file, sourceMs = lengthMs, startMs = 0, endMs = min(durationMs, lengthMs), hasAudio = sound, fps = newFps, speed = 1f, curve = emptyList(),
+        poses = poses.map { it.copy(atMs = time.toTimeline(it.atMs - startMs)) }, before = this, smooth = true,
+    )
+
+    fun swapped(swap: (String) -> String): Clip = copy(uri = swap(uri), before = before?.swapped(swap))
+
+    /** Goes back to the clip from before the last rendering, keeping the trims and edits made since. */
+    fun unrendered(): Clip {
+        val b = before ?: return this
+        val slowed = smooth && !b.smooth
+        fun back(ms: Long) = if (slowed) b.sourceAt(ms) else ms + b.startMs
+        val from = back(startMs)
+        val to = min(b.endMs, back(endMs))
+        val span = b.sourceSpanMs.toFloat()
+        return copy(
+            uri = b.uri, sourceMs = b.sourceMs, startMs = from, endMs = max(from + 1, to), hasAudio = b.hasAudio, fps = b.fps,
+            speed = if (slowed) b.speed else speed, curve = if (slowed) TimeMap.part(b.curve, (from - b.startMs) / span, (to - b.startMs) / span) else curve,
+            poses = poses.map { it.copy(atMs = back(it.atMs)) }, before = b.before, steadied = b.steadied, smooth = b.smooth,
+        )
+    }
+
     /** Size after crop and rotation. */
     val shownWidth: Int get() = if (rotation % 180 == 0) (width * crop.width).toInt() else (height * crop.height).toInt()
     val shownHeight: Int get() = if (rotation % 180 == 0) (height * crop.height).toInt() else (width * crop.width).toInt()
 }
 
-enum class LayerKind { TEXT, STICKER, IMAGE, COVER, VIDEO }
-enum class Blend(val label: String) { NORMAL("Normal"), LIGHTEN("Screen"), DARKEN("Multiply") }
-enum class LayerMotion(val label: String) { NONE("None"), FADE("Fade"), RISE("Rise"), POP("Pop"), SLIDE("Slide"), TYPE("Type"), WIGGLE("Wiggle") }
+enum class LayerKind { TEXT, STICKER, IMAGE, COVER, VIDEO, FX }
+enum class Blend(val label: String) {
+    NORMAL("Normal"), LIGHTEN("Screen"), DARKEN("Multiply"), ADD("Add"), OVERLAY("Overlay"), SOFT("Soft light"), LIGHTER("Lighter"), DARKER("Darker"), DIFFERENCE("Difference")
+}
+enum class LayerMotion(val label: String) {
+    NONE("None"), FADE("Fade"), RISE("Rise"), POP("Pop"), SLIDE("Slide"), TYPE("Type"), WIGGLE("Wiggle"),
+    DROP("Drop"), SLIDE_RIGHT("From right"), GROW("Grow"), SHRINK("Shrink"), TURN("Turn in"), BOUNCE("Bounce"), WORDS("Word by word"), FLIP("Flip")
+}
+enum class LoopMotion(val label: String) { NONE("None"), WIGGLE("Wiggle"), PULSE("Pulse"), FLOAT("Float"), SWING("Swing"), BLINK("Blink"), SPIN("Spin"), SHAKE("Shake") }
+enum class TextAlign(val label: String) { CENTRE("Centre"), LEFT("Left"), RIGHT("Right") }
 enum class TypeFace(val label: String) { SANS("Clean"), BOLD("Heavy"), CONDENSED("Narrow"), SERIF("Serif"), MONO("Mono"), SCRIPT("Script") }
 
 /** Where a cover sits at one moment; positions in between are interpolated. */
@@ -251,11 +369,34 @@ data class Layer(
     val caption: Boolean = false,
     val words: List<Word> = emptyList(),
     val highlight: Long = 0,
+    /** How the layer leaves. NONE keeps what the entrance does by itself. */
+    val motionOut: LayerMotion = LayerMotion.NONE,
+    val loop: LoopMotion = LoopMotion.NONE,
+    val motionMs: Long = 450,
+    /** A bundled or imported font. Empty means [face]. */
+    val font: String = "",
+    /** Second colour of a top-to-bottom gradient, or 0. */
+    val color2: Long = 0,
+    val glow: Long = 0,
+    val spacing: Float = 0f,
+    val lineGap: Float = 1.18f,
+    val align: TextAlign = TextAlign.CENTRE,
+    val stroke: Float = 0.14f,
+    val mask: Mask = Mask(),
+    // Effect layers only
+    val fx: VideoFx = VideoFx.NONE,
+    val fxStrength: Float = 0.6f,
+    val look: String = Looks.ORIGINAL,
+    val lookStrength: Float = 1f,
+    /** Covers only: a plain colour instead of a blur, or 0. */
+    val solid: Long = 0,
+    /** The keyframes come from following something in the picture. */
+    val tracked: Boolean = false,
 ) {
     fun visibleAt(ms: Long) = ms in startMs until endMs
 
     /** This layer as it looks at [ms], with keyframes applied. */
-    fun at(ms: Long): Layer = Poses.at(poses, ms)?.let { copy(x = it.x, y = it.y, size = it.size, rotation = it.rotation, opacity = it.opacity) } ?: this
+    fun at(ms: Long): Layer = Poses.at(poses, ms, tracked)?.let { copy(x = it.x, y = it.y, size = it.size, rotation = it.rotation, opacity = it.opacity) } ?: this
     fun pose(ms: Long) = Pose(ms, x, y, size, rotation, opacity)
 
     /** Changes the look at [ms]: the keyframe there if the layer is animated, otherwise the whole layer. */
@@ -298,16 +439,32 @@ data class Sound(
     val loop: Boolean = false,
     val isVoice: Boolean = false,
     val denoise: Float = 0f,
+    val voice: VoiceFx = VoiceFx.NONE,
+    val vocals: Vocals = Vocals.ALL,
+    /** Beats in the source file, in milliseconds. */
+    val beats: List<Long> = emptyList(),
 ) {
+    /** The beats that can be heard, as positions on the timeline. */
+    fun beatsAt(totalMs: Long): List<Long> {
+        if (beats.isEmpty() || durationMs <= 0) return emptyList()
+        val inside = beats.filter { it in startMs until endMs }.map { it - startMs }
+        val until = if (loop) totalMs else min(totalMs, atMs + durationMs)
+        val out = mutableListOf<Long>()
+        var base = atMs
+        while (base < until) { inside.forEach { if (base + it < until) out += base + it }; if (!loop) break; base += durationMs }
+        return out
+    }
+
     val durationMs get() = endMs - startMs
 }
 
 enum class Ratio(val label: String, val w: Int, val h: Int) {
     ORIGINAL("Original", 0, 0), TALL("9:16", 9, 16), WIDE("16:9", 16, 9), SQUARE("1:1", 1, 1),
-    PORTRAIT("4:5", 4, 5), CLASSIC("4:3", 4, 3), CINEMA("21:9", 21, 9)
+    PORTRAIT("4:5", 4, 5), CLASSIC("4:3", 4, 3), CINEMA("21:9", 21, 9),
+    TALL_CLASSIC("3:4", 3, 4), PHOTO("3:2", 3, 2), TALL_PHOTO("2:3", 2, 3), DOUBLE("2:1", 2, 1)
 }
 
-enum class Backdrop(val label: String) { BLUR("Blur"), BLACK("Black"), WHITE("White"), FILL("Fill") }
+enum class Backdrop(val label: String) { BLUR("Blur"), BLACK("Black"), WHITE("White"), FILL("Fill"), COLOUR("Colour"), DEEP_BLUR("Deep blur") }
 
 @Serializable
 data class Project(
@@ -319,6 +476,7 @@ data class Project(
     val sounds: List<Sound> = emptyList(),
     val ratio: Ratio = Ratio.ORIGINAL,
     val backdrop: Backdrop = Backdrop.BLUR,
+    val backColor: Long = 0xFF3B4CCA,
 ) {
     val durationMs get() = clips.sumOf { it.durationMs }
 
@@ -330,15 +488,15 @@ data class Project(
 
     /** Every file the project needs. */
     val files: Set<String> get() = buildSet {
-        clips.forEach { add(it.uri); if (it.cutout.mode != KeyMode.NONE && it.cutout.back == KeyBack.PICTURE) add(it.cutout.backUri) }
-        layers.forEach { add(it.uri) }
+        clips.forEach { add(it.uri); generateSequence(it.before) { b -> b.before }.forEach { b -> add(b.uri) }; add(it.lut); if (it.cutout.mode != KeyMode.NONE && it.cutout.back == KeyBack.PICTURE) add(it.cutout.backUri) }
+        layers.forEach { add(it.uri); if (it.font.startsWith("file:")) add(it.font) }
         sounds.forEach { add(it.uri) }
         remove("")
     }
 
     fun withFiles(swap: (String) -> String) = copy(
-        clips = clips.map { it.copy(uri = swap(it.uri), cutout = if (it.cutout.backUri.isEmpty()) it.cutout else it.cutout.copy(backUri = swap(it.cutout.backUri))) },
-        layers = layers.map { if (it.uri.isEmpty()) it else it.copy(uri = swap(it.uri)) },
+        clips = clips.map { it.copy(uri = swap(it.uri), lut = if (it.lut.isEmpty()) "" else swap(it.lut), before = it.before?.swapped(swap), cutout = if (it.cutout.backUri.isEmpty()) it.cutout else it.cutout.copy(backUri = swap(it.cutout.backUri))) },
+        layers = layers.map { it.copy(uri = if (it.uri.isEmpty()) "" else swap(it.uri), font = if (it.font.startsWith("file:")) swap(it.font) else it.font) },
         sounds = sounds.map { it.copy(uri = swap(it.uri)) },
     )
 
@@ -398,7 +556,7 @@ data class Project(
         val pose = c.poseAt(into)
         val photo = c.copy(
             id = newId(), uri = still, isImage = true, sourceMs = MAX_PHOTO_MS, startMs = 0, endMs = lengthMs, speed = 1f, curve = emptyList(),
-            hasAudio = false, denoise = 0f, transition = Transition.NONE, poses = if (c.poses.isEmpty()) emptyList() else listOf(pose.copy(atMs = 0)),
+            hasAudio = false, denoise = 0f, before = null, steadied = false, smooth = false, transition = Transition.NONE, poses = if (c.poses.isEmpty()) emptyList() else listOf(pose.copy(atMs = 0)),
         )
         val split = splitAt(ms)
         // Close to an edge there is nothing to split, so the photo goes before or after the clip.
@@ -417,6 +575,22 @@ data class Project(
             mid < fromMs || mid > toMs
         }
         return if (kept.isEmpty()) this else b.copy(clips = kept)
+    }
+
+    /** Trims clips so that every cut lands on a beat, taking [every] beats at least for each clip. */
+    fun cutToBeats(beats: List<Long>, every: Int = 1): Project {
+        val marks = beats.sorted().filterIndexed { i, _ -> i % max(1, every) == every - 1 || every <= 1 }
+        if (marks.isEmpty()) return this
+        var at = 0L
+        val out = clips.map { c ->
+            val wanted = at + c.durationMs
+            // The last beat before the clip runs out, so nothing has to be stretched.
+            val beat = marks.lastOrNull { it <= wanted + 20 && it >= at + 200 }
+            val length = if (beat == null) c.durationMs else beat - at
+            at += length
+            if (length >= c.durationMs) c else if (c.isImage) c.copy(endMs = c.startMs + length) else c.copy(endMs = max(c.startMs + 1, c.sourceAt(length)))
+        }
+        return copy(clips = out).tidy()
     }
 
     fun moveClip(from: Int, to: Int): Project {
@@ -454,7 +628,7 @@ data class Project(
 }
 
 /** Undo history over immutable projects. */
-class History(initial: Project, private val limit: Int = 80) {
+class History(initial: Project, private val limit: Int = 150) {
     private val past = ArrayDeque<Project>()
     private val future = ArrayDeque<Project>()
     var current: Project = initial

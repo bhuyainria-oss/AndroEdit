@@ -69,7 +69,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 
-enum class MaskTool(val label: String) { BRUSH("Brush"), BOX("Box"), ERASE("Erase") }
+enum class MaskTool(val label: String) { BRUSH("Brush"), LASSO("Lasso"), BOX("Box"), ERASE("Erase") }
 
 /** One gesture. Points are fractions of the picture, and [size] is a fraction of its width. */
 class MaskStroke(val tool: MaskTool, val size: Float, val points: List<Offset>)
@@ -85,6 +85,9 @@ fun drawMask(strokes: List<MaskStroke>, w: Int, h: Int): Bitmap {
             val a = s.points.first()
             val z = s.points.last()
             c.drawRect(minOf(a.x, z.x) * w, minOf(a.y, z.y) * h, maxOf(a.x, z.x) * w, maxOf(a.y, z.y) * h, p)
+        } else if (s.tool == MaskTool.LASSO) {
+            val path = android.graphics.Path().apply { s.points.forEachIndexed { i, o -> if (i == 0) moveTo(o.x * w, o.y * h) else lineTo(o.x * w, o.y * h) }; close() }
+            c.drawPath(path, p)
         } else {
             p.strokeWidth = s.size * w
             if (s.points.size == 1) c.drawPoint(s.points[0].x * w, s.points[0].y * h, p)
@@ -142,7 +145,7 @@ fun MaskPad(picture: Bitmap, strokes: List<MaskStroke>, tool: MaskTool, brush: F
                     e.changes.forEach { it.consume() }
                 }
                 live = null
-                if (!moving && !(tool == MaskTool.BOX && points.size < 3)) onStroke(MaskStroke(tool, width, points))
+                if (!moving && !(tool in setOf(MaskTool.BOX, MaskTool.LASSO) && points.size < 3)) onStroke(MaskStroke(tool, width, points))
             }
         },
     ) {
@@ -163,7 +166,7 @@ fun MaskTools(tool: MaskTool, brush: Float, strokes: MutableList<MaskStroke>, on
         IconButton({ strokes.removeAt(strokes.lastIndex) }, enabled = strokes.isNotEmpty()) { Icon(Icons.Rounded.Undo, "Undo last stroke") }
         TextButton({ strokes.clear() }, enabled = strokes.isNotEmpty()) { Text("Clear") }
     }
-    if (tool != MaskTool.BOX) LabeledSlider("Brush size", brush, 0.012f..0.2f, "${(brush * 100).toInt()}", onChange = onBrush)
+    if (tool == MaskTool.BRUSH || tool == MaskTool.ERASE) LabeledSlider("Brush size", brush, 0.012f..0.2f, "${(brush * 100).toInt()}", onChange = onBrush)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

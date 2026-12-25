@@ -20,7 +20,7 @@ std::atomic<bool> loaded{false};
 #define NATIVE(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_androedit_media_NativeCaptions_##name
 
 // Returns one line per word: start and end in milliseconds, then the text, separated by tabs.
-NATIVE(jbyteArray, transcribe)(JNIEnv* env, jobject, jstring libraryDir, jstring modelPath, jfloatArray audio, jstring language, jint threads, jobject listener) {
+NATIVE(jbyteArray, transcribe)(JNIEnv* env, jobject, jstring libraryDir, jstring modelPath, jfloatArray audio, jstring language, jboolean toEnglish, jint threads, jobject listener) {
   auto fail = [&](const char* message) -> jbyteArray {
     env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), message);
     return nullptr;
@@ -45,7 +45,7 @@ NATIVE(jbyteArray, transcribe)(JNIEnv* env, jobject, jstring libraryDir, jstring
   whisper_full_params p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
   p.n_threads = threads;
   p.language = langCopy.c_str();
-  p.translate = false;
+  p.translate = toEnglish;
   p.print_progress = p.print_realtime = p.print_timestamps = p.print_special = false;
   p.token_timestamps = true;  // word timings
   p.max_len = 1;

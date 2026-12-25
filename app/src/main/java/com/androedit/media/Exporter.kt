@@ -28,7 +28,7 @@ import java.util.Locale
 import kotlin.math.ln
 import kotlin.math.pow
 
-enum class Quality(val label: String, val factor: Float) { SMALL("Smaller file", 0.55f), BALANCED("Balanced", 1f), BEST("Best quality", 1.8f) }
+enum class Quality(val label: String, val factor: Float) { SMALL("Smaller file", 0.55f), BALANCED("Balanced", 1f), BEST("Best quality", 1.8f), MAXIMUM("Maximum", 3f) }
 
 /** [fps] of 0 keeps the clips' own frame rate. */
 data class ExportOptions(val shortSide: Int = 1080, val quality: Quality = Quality.BALANCED, val hevc: Boolean = false, val fps: Int = 0)

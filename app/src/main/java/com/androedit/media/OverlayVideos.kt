@@ -25,6 +25,7 @@ import com.androedit.model.KeyMode
 import com.androedit.model.Layer
 import com.androedit.model.LayerKind
 import com.androedit.model.Project
+import com.androedit.model.StageGlsl
 import java.io.IOException
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
@@ -184,17 +185,29 @@ class OverlayVideos(private val stage: Stage, private val forPreview: Boolean) :
             """
 precision highp float;
 uniform sampler2D uTex;
+uniform sampler2D uUnder;
+uniform vec2 uCanvas;
 uniform float uOpacity, uCorner, uShape, uBlend;
+uniform vec4 uMaskP, uMaskQ;
 varying highp vec2 vUv;
 $CUTOUT_GLSL
+${StageGlsl.MASK}
+vec3 mixed(vec3 b, vec3 c) {
+  if (uBlend < 4.5) return mix(2.0 * b * c, 1.0 - 2.0 * (1.0 - b) * (1.0 - c), step(0.5, b));
+  if (uBlend < 5.5) return (1.0 - 2.0 * c) * b * b + 2.0 * c * b;
+  if (uBlend < 6.5) return max(b, c);
+  if (uBlend < 7.5) return min(b, c);
+  return abs(b - c);
+}
 void main() {
   vec4 c = keyed(uTex, vUv);
   // Distance to a rounded rectangle, measured in units of the shorter side.
   vec2 half_ = vec2(max(uShape, 1.0), max(1.0 / uShape, 1.0)) * 0.5;
   vec2 q = abs(vUv - 0.5) * half_ * 2.0 - half_ + uCorner;
   float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - uCorner;
-  float a = c.a * uOpacity * (1.0 - smoothstep(-0.004, 0.002, d));
-  if (uBlend > 1.5) gl_FragColor = vec4(mix(vec3(1.0), c.rgb, a), 1.0);
+  float a = c.a * uOpacity * (1.0 - smoothstep(-0.004, 0.002, d)) * shown(vec2(vUv.x, 1.0 - vUv.y), uMaskP, uMaskQ, uShape);
+  if (uBlend > 3.5) gl_FragColor = vec4(mixed(texture2D(uUnder, gl_FragCoord.xy / uCanvas).rgb, c.rgb) * a, a);
+  else if (uBlend > 1.5 && uBlend < 2.5) gl_FragColor = vec4(mix(vec3(1.0), c.rgb, a), 1.0);
   else gl_FragColor = vec4(c.rgb * a, a);
 }
 """,
@@ -216,7 +229,7 @@ void main() {
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
                 val ms = presentationTimeUs / 1000
                 val visible = stage.project.layers.filter { it.kind == LayerKind.VIDEO && it.visibleAt(ms) }
-                for (l in visible) paint(l.at(ms), presentationTimeUs)
+                for (l in visible) paint(l.at(ms), presentationTimeUs, inputTexId)
                 // Decoders are scarce on phones, so ones that are no longer needed go straight away.
                 val stale = taps.keys.filter { id -> visible.none { it.id == id } && ms - taps.getValue(id).lastUsed !in 0..400 }
                 stale.forEach { taps.remove(it)?.release(); masks.remove(it)?.release() }
@@ -224,7 +237,7 @@ void main() {
             } catch (e: GlUtil.GlException) { throw VideoFrameProcessingException(e, presentationTimeUs) }
         }
 
-        private fun paint(l: Layer, timeUs: Long) {
+        private fun paint(l: Layer, timeUs: Long, under: Int) {
             val name = l.id + l.uri
             if (name in broken) return
             val tap = try {
@@ -265,12 +278,19 @@ void main() {
             top.setFloatsUniformIfPresent("uShape", floatArrayOf(tap.width.toFloat() / tap.height))
             top.setFloatsUniformIfPresent("uBlend", floatArrayOf(l.blend.ordinal.toFloat()))
             top.putCutout(l.cutout, mask, blank.texture)
+            top.setSamplerTexIdUniform("uUnder", under, 3)
+            top.setFloatsUniformIfPresent("uCanvas", floatArrayOf(w.toFloat(), h.toFloat()))
+            val (mp, mq) = StageGlsl.maskUniforms(l.mask)
+            top.setFloatsUniformIfPresent("uMaskP", mp)
+            top.setFloatsUniformIfPresent("uMaskQ", mq)
             top.bindAttributesAndUniforms()
             GLES20.glEnable(GLES20.GL_BLEND)
             when (l.blend) {
-                Blend.NORMAL -> GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+                Blend.ADD -> GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE)
                 Blend.LIGHTEN -> GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_COLOR)
                 Blend.DARKEN -> GLES20.glBlendFunc(GLES20.GL_DST_COLOR, GLES20.GL_ZERO)
+                // The other modes need to read the picture underneath, which the shader does.
+                else -> GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
             }
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             GLES20.glDisable(GLES20.GL_BLEND)

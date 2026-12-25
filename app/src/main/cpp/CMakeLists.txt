@@ -8,6 +8,9 @@ add_library(regionfill SHARED region_fill.cpp jni.cpp)
 target_compile_options(regionfill PRIVATE -O3 -ffast-math -fno-finite-math-only -Wall -Wextra)
 target_link_libraries(regionfill log)
 
+add_library(motion SHARED motion.cpp motion_jni.cpp)
+target_compile_options(motion PRIVATE -O3 -ffast-math -Wall -Wextra)
+
 # RNNoise 0.1 (BSD licence, see rnnoise/COPYING). This release carries its trained weights in the source.
 file(GLOB RNNOISE_SOURCES rnnoise/*.c)
 add_library(denoise SHARED ${RNNOISE_SOURCES} denoise_jni.cpp)

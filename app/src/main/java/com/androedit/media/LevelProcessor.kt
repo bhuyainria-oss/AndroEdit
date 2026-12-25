@@ -34,7 +34,7 @@ class LevelProcessor(
         while (inputBuffer.remaining() >= 2 * channels) {
             val gain = gainAt(frame * 1_000_000 / rate, volume, fadeInUs, fadeOutUs, lengthUs)
             repeat(channels) {
-                out.putShort((inputBuffer.getShort() * gain).toInt().coerceIn(-32768, 32767).toShort())
+                out.putShort(limit(inputBuffer.getShort() * gain).toInt().coerceIn(-32768, 32767).toShort())
             }
             frame++
         }
@@ -42,6 +42,14 @@ class LevelProcessor(
     }
 
     companion object {
+        /** Above four fifths of full volume, peaks are rounded off instead of cut, so boosted speech doesn't crackle. */
+        fun limit(v: Float): Float {
+            val a = kotlin.math.abs(v)
+            if (a <= KNEE) return v
+            return kotlin.math.sign(v) * (KNEE + (32767f - KNEE) * kotlin.math.tanh((a - KNEE) / (32767f - KNEE)))
+        }
+        private const val KNEE = 26_214f
+
         fun gainAt(us: Long, volume: Float, fadeInUs: Long, fadeOutUs: Long, lengthUs: Long): Float {
             var g = volume
             if (fadeInUs > 0 && us < fadeInUs) g *= us.toFloat() / fadeInUs

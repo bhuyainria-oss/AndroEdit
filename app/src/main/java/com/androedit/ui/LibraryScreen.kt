@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -47,7 +48,7 @@ import kotlinx.coroutines.withContext
 import androidx.compose.material3.Switch
 
 @Composable
-fun LibraryScreen(app: AppModel) {
+fun LibraryScreen(app: AppModel, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var files by remember { mutableStateOf<List<Gallery.Item>?>(null) }
@@ -60,7 +61,7 @@ fun LibraryScreen(app: AppModel) {
     val shown = open
     if (shown != null) {
         BackHandler { open = null }
-        Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+        Column(modifier.fillMaxSize()) {
             TopBar(shown.name, { open = null }) { TextButton({ share(context, shown.uri, shown.kind.mime) }) { Text("Share") } }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (shown.kind == Gallery.Kind.VIDEO || shown.kind == Gallery.Kind.AUDIO) VideoBox(shown.uri, Modifier.fillMaxSize()) else StillView(shown.uri)
@@ -69,14 +70,14 @@ fun LibraryScreen(app: AppModel) {
         return
     }
 
-    Column(Modifier.fillMaxSize()) {
-        TopBar("Saved files", { app.back() })
+    Column(modifier.fillMaxSize()) {
+        Text("Saved files", Modifier.statusBarsPadding().padding(start = 20.dp, top = 14.dp, bottom = 6.dp), style = MaterialTheme.typography.headlineSmall)
         val list = files
         if (list != null && list.isEmpty()) Column(Modifier.fillMaxWidth().padding(40.dp), Arrangement.Center, Alignment.CenterHorizontally) {
             Text("Nothing saved yet", style = MaterialTheme.typography.titleMedium)
             Text("Videos, photos and sounds you export appear here.", Modifier.padding(top = 6.dp), color = Tone.muted)
         }
-        LazyColumn(Modifier.fillMaxSize().navigationBarsPadding()) {
+        LazyColumn(Modifier.fillMaxSize()) {
             item {
                 var on by remember { mutableStateOf(MediaVault.enabled(context)) }
                 var bytes by remember { mutableStateOf(0L) }

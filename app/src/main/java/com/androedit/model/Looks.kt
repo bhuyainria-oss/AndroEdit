@@ -102,6 +102,21 @@ object Looks {
         Look("cyanotype", "Cyanotype", ColorMatrix34.duotone(0x0B2545, 0xF2F6FA)),
         Look("ember", "Ember", ColorMatrix34.duotone(0x2A0A1F, 0xFFC27A)),
         Look("night", "Night", build(sat = 0.6f, contrast = 1.05f, r = 0.62f, g = 0.74f, b = 1f, lb = 0.03f)),
+        Look("honey", "Honey", build(sat = 1.12f, contrast = 1.04f, r = 1.1f, g = 1.02f, b = 0.8f, lr = 0.02f, lg = 0.01f)),
+        Look("arctic", "Arctic", build(sat = 0.7f, contrast = 1.08f, r = 0.94f, g = 1.0f, b = 1.12f, lb = 0.02f)),
+        Look("market", "Market", build(sat = 1.45f, contrast = 1.1f, r = 1.03f, b = 0.96f)),
+        Look("velvet", "Velvet", build(sat = 0.85f, contrast = 1.22f, r = 1.02f, g = 0.95f, b = 1.0f, lr = -0.02f, lg = -0.03f, lb = 0f)),
+        Look("linen", "Linen", build(sat = 0.6f, contrast = 0.9f, r = 1.05f, g = 1.02f, b = 0.94f, lr = 0.05f, lg = 0.045f, lb = 0.03f)),
+        Look("lagoon", "Lagoon", build(sat = 1.15f, contrast = 1.05f, r = 0.88f, g = 1.05f, b = 1.06f)),
+        Look("brick", "Brick", build(sat = 0.9f, contrast = 1.15f, r = 1.12f, g = 0.94f, b = 0.86f)),
+        Look("mint", "Mint", build(sat = 0.75f, contrast = 0.95f, r = 0.95f, g = 1.06f, b = 1.0f, lr = 0.02f, lg = 0.04f, lb = 0.035f)),
+        Look("plum", "Plum", build(sat = 0.95f, contrast = 1.08f, r = 1.04f, g = 0.9f, b = 1.08f, lr = 0.01f, lb = 0.04f)),
+        Look("bright", "Bright", build(sat = 1.1f, contrast = 0.98f, r = 1.1f, g = 1.1f, b = 1.1f, lr = 0.02f, lg = 0.02f, lb = 0.02f)),
+        Look("ink", "Ink", build(sat = 0f, contrast = 1.7f)),
+        Look("slate", "Slate", ColorMatrix34.duotone(0x141A22, 0xE6EDF3)),
+        Look("sunset", "Sunset", ColorMatrix34.duotone(0x3A1147, 0xFFD08A)),
+        Look("forest", "Forest", ColorMatrix34.duotone(0x0C2A1E, 0xE9F2C9)),
+        Look("cherry", "Cherry", ColorMatrix34.duotone(0x3B0A17, 0xFFE3E0)),
     )
 
     fun byId(id: String) = all.firstOrNull { it.id == id } ?: all[0]

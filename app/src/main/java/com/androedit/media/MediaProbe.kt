@@ -48,6 +48,13 @@ object MediaProbe {
         return uri.lastPathSegment ?: "File"
     }
 
+    /** Keeps a copy of a small file the user picked, and returns where it is. */
+    fun copyIn(context: Context, uri: Uri, prefix: String, extension: String): String {
+        val out = java.io.File(java.io.File(context.filesDir, "clips").apply { mkdirs() }, "${prefix}_${com.androedit.model.newId()}$extension")
+        (context.contentResolver.openInputStream(uri) ?: throw java.io.IOException("That file couldn't be opened.")).use { i -> out.outputStream().use { i.copyTo(it) } }
+        return Uri.fromFile(out).toString()
+    }
+
     fun video(context: Context, uri: Uri): VideoInfo {
         val r = MediaMetadataRetriever()
         try {

@@ -13,8 +13,10 @@ import com.androedit.media.Exporter
 import com.androedit.media.Gallery
 import com.androedit.media.MediaProbe
 import com.androedit.media.MediaVault
+import com.androedit.media.ProjectFile
 import com.androedit.model.Project
 import com.androedit.model.Template
+import com.androedit.model.newId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,6 +30,8 @@ enum class Task(val title: String, val action: String) {
     GIF("Video to GIF", "Make GIF"), REVERSE("Reverse", "Reverse"), FRAMES("Grab a frame", "Save this frame")
 }
 
+enum class HomeTab(val label: String) { EDIT("Edit"), TEMPLATES("Templates"), FILES("Files") }
+
 sealed interface Screen {
     data object Home : Screen
     data class Editor(val project: Project, val panel: Panel? = null) : Screen
@@ -37,7 +41,6 @@ sealed interface Screen {
     data class Collage(val uris: List<Uri>) : Screen
     data class Photo(val uri: Uri) : Screen
     data class UseTemplate(val template: Template) : Screen
-    data object Library : Screen
 }
 
 class Finished(val uri: Uri, val kind: Gallery.Kind, val note: String? = null)
@@ -46,6 +49,7 @@ data class RenderState(val title: String, val progress: Float = 0f, val finished
 
 class AppModel(app: Application) : AndroidViewModel(app) {
     val stack = mutableStateListOf<Screen>(Screen.Home)
+    var homeTab by mutableStateOf(HomeTab.EDIT)
     val drafts = mutableStateListOf<Project>()
     val templates = mutableStateListOf<Template>().apply { addAll(Template.builtIn) }
     var render by mutableStateOf<RenderState?>(null)
@@ -124,6 +128,22 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             val temp = File(folder, "${stamped.id}.tmp")
             runCatching { temp.writeText(json.encodeToString(Project.serializer(), stamped)); temp.renameTo(target) }
         }
+    }
+
+    fun duplicateDraft(project: Project) = saveDraft(project.copy(id = newId(), name = "${project.name} copy"))
+    fun renameDraft(project: Project, name: String) = saveDraft(project.copy(name = name))
+
+    fun backUp(project: Project, to: Uri) = start("Backing up ${project.name}") { p ->
+        ProjectFile.save(getApplication(), project, to, p)
+        message = "Backed up. Keep the file somewhere safe, such as your cloud drive."
+        null
+    }
+
+    fun openBackup(from: Uri) = start("Opening the backup") {
+        val p = ProjectFile.open(getApplication(), from)
+        saveDraft(p)
+        open(Screen.Editor(p))
+        null
     }
 
     fun deleteDraft(project: Project) {

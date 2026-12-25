@@ -6,7 +6,6 @@ import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.audio.AudioProcessor
-import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.effect.Crop
 import androidx.media3.effect.OverlayEffect
@@ -53,10 +52,11 @@ object Compositor {
         project.layers.filter { it.kind == LayerKind.VIDEO && it.volume > 0f && it.uri !in missing }.forEach { l -> soundSequence(context, overlaySound(l), project.durationMs)?.let(sequences::add) }
 
         val effects = mutableListOf<Effect>()
-        val fx = TimelineFx(project, stage)
+        val fx = TimelineFx(project, stage) { w, h -> JointStills(context, project, w, h) }
         if (fx.isNeeded) effects += fx
         if (project.layers.any { it.kind == LayerKind.VIDEO && it.uri !in missing }) effects += OverlayVideos(stage, forPreview)
-        if (!forPreview && project.layers.any { it.kind != LayerKind.COVER && it.kind != LayerKind.VIDEO }) {
+        FxLayers.rows(project).forEach { effects += FxLayers(it, stage) }
+        if (!forPreview && project.layers.any { it.painted }) {
             effects += OverlayEffect(listOf<TextureOverlay>(LayerOverlay(context, project, width, height)))
         }
         return Composition.Builder(sequences)
@@ -84,13 +84,15 @@ object Compositor {
         return Composition.Builder(sequences).build()
     }
 
+    /** One clip's sound at its own speed, as a file would hold it. */
+    fun clipSound(c: Clip): Composition = Composition.Builder(
+        EditedMediaItemSequence.withAudioFrom(listOf(EditedMediaItem.Builder(source(c)).setDurationUs(c.sourceMs * 1000).setRemoveVideo(true)
+            .apply { if (!c.steady || c.speed != 1f) setSpeed(ClipSpeed(c)) }.build())),
+    ).build()
+
     private fun source(c: Clip) = MediaItem.Builder().setUri(c.uri).setClippingConfiguration(
         MediaItem.ClippingConfiguration.Builder().setStartPositionMs(c.startMs).setEndPositionMs(c.endMs).build(),
     ).build()
-
-    /** Noise removal runs at 48 kHz, so other rates are converted first. */
-    private fun denoise(strength: Float): List<AudioProcessor> =
-        if (strength <= 0f) emptyList() else listOf(SonicAudioProcessor().apply { setOutputSampleRateHz(DenoiseProcessor.RATE) }, DenoiseProcessor(strength))
 
     private fun item(context: Context, c: Clip, project: Project, width: Int, height: Int, fps: Int, forPreview: Boolean, missing: Set<String>): EditedMediaItem {
         if (c.uri in missing) return EditedMediaItem.Builder(MediaItem.Builder().setUri(Placeholder.uri(context)).setImageDurationMs(c.durationMs).build())
@@ -99,13 +101,13 @@ object Compositor {
         val media = if (c.isImage) MediaItem.Builder().setUri(c.uri).setImageDurationMs(c.durationMs).build() else source(c)
         val audio = mutableListOf<AudioProcessor>()
         if (c.hasAudio && c.volume > 0f) {
-            audio += denoise(c.denoise)
+            audio += soundChain(c.denoise, c.vocals, c.voice)
             if (c.volume != 1f) audio += LevelProcessor(c.volume)
         }
         return EditedMediaItem.Builder(media)
             .setDurationUs((if (c.isImage) c.durationMs else c.sourceMs) * 1000)
             .setRemoveAudio(!c.hasAudio || c.volume <= 0f)
-            .setEffects(Effects(audio, clipEffects(c, project, width, height, forPreview)))
+            .setEffects(Effects(audio, clipEffects(context, c, project, width, height, forPreview)))
             .apply {
                 if (c.isImage) setFrameRate(fps) else {
                     if (!c.steady || c.speed != 1f) setSpeed(ClipSpeed(c))
@@ -116,17 +118,18 @@ object Compositor {
             .build()
     }
 
-    fun clipEffects(c: Clip, project: Project, width: Int, height: Int, forPreview: Boolean = false): List<Effect> = buildList {
+    fun clipEffects(context: Context, c: Clip, project: Project, width: Int, height: Int, forPreview: Boolean = false): List<Effect> = buildList {
         if (!c.crop.isFull) add(Crop(c.crop.left * 2 - 1, c.crop.right * 2 - 1, 1 - c.crop.bottom * 2, 1 - c.crop.top * 2))
         if (c.cutout.mode != KeyMode.NONE) add(ClipCutout(c, forPreview))
         if (c.flipH || c.flipV) add(ScaleAndRotateTransformation.Builder().setScale(if (c.flipH) -1f else 1f, if (c.flipV) -1f else 1f).build())
         if (c.rotation != 0) add(ScaleAndRotateTransformation.Builder().setRotationDegrees(-c.rotation.toFloat()).build())
-        val colour = Looks.matrixFor(c.look, c.lookStrength, c.adjust)
-        if (!colour.isIdentity) {
-            val gl = colour.toGl()
+        val grade = Grades.of(context, c)
+        if (!grade.isLinear || c.adjust.sharpness > 0f || c.adjust.vignette > 0f) add(GradeFx(grade, c.adjust.sharpness, c.adjust.vignette))
+        else if (!grade.isIdentity) {
+            val gl = Looks.matrixFor(c.look, c.lookStrength, c.adjust).toGl()
             add(RgbMatrix { _, _ -> gl })
         }
-        add(CanvasFit(width, height, project.backdrop))
+        add(CanvasFit(width, height, project.backdrop, project.backColor))
     }
 
     private fun soundSequence(context: Context?, s: Sound, totalMs: Long): EditedMediaItemSequence? {
@@ -152,7 +155,7 @@ object Compositor {
             )
             b.addItem(
                 EditedMediaItem.Builder(media).setRemoveVideo(true).setDurationUs(max(s.sourceMs, s.startMs + part) * 1000)
-                    .setEffects(Effects(denoise(s.denoise) + level, emptyList())).build(),
+                    .setEffects(Effects(soundChain(s.denoise, s.vocals, s.voice) + level, emptyList())).build(),
             )
             done += part
         }

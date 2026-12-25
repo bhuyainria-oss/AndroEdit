@@ -10,6 +10,7 @@ object Snap {
         add(playheadMs)
         var t = 0L
         p.clips.forEach { t += it.durationMs; add(t) }
+        p.sounds.forEach { addAll(it.beatsAt(p.durationMs)) }
         p.layers.forEach { if (it.id != except) { add(it.startMs); add(it.endMs) } }
         p.sounds.forEach { if (it.id != except) { add(it.atMs); if (!it.loop) add(it.atMs + it.durationMs) } }
     }

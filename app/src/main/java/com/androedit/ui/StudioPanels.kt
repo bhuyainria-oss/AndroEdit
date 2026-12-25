@@ -1,6 +1,24 @@
 package com.androedit.ui
 
 import android.media.MediaPlayer
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.geometry.Size
+import com.androedit.media.MotionTools
+import com.androedit.media.Speaker
+import com.androedit.media.Steadiness
+import com.androedit.model.CurvePoint
+import com.androedit.model.Layer
+import com.androedit.model.LayerMotion
+import com.androedit.model.Mask
+import com.androedit.model.MaskShape
+import com.androedit.model.Word
+import kotlinx.coroutines.launch
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -63,15 +81,15 @@ import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-@Composable
-private fun Note(text: String) = Text(text, Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodyMedium, color = Tone.muted)
-
 /** Speed over the length of the clip. The scale is logarithmic, from a tenth to ten times. */
 @Composable
 fun SpeedCurve(model: EditorModel, clip: Clip) {
     Chips { SpeedShape.entries.forEach { s -> Choice(s.label, clip.curve == s.points) { model.clipEdit { it.copy(curve = s.points) } } } }
     val curve by rememberUpdatedState(clip.curve)
     fun height(speed: Float) = 1 - (log10(speed) + 1) / 2
+    // The playhead's place in the clip, so points can be added exactly there.
+    val into = (model.positionMs - model.project.clipStart(model.project.clips.indexOfFirst { it.id == clip.id })).coerceIn(0, clip.durationMs)
+    val here = ((clip.sourceAt(into) - clip.startMs).toFloat() / clip.sourceSpanMs).coerceIn(0f, 1f)
     Canvas(
         Modifier.fillMaxWidth().padding(top = 8.dp).height(132.dp).clip(MaterialTheme.shapes.small).background(Tone.ink)
             .semantics { contentDescription = "Speed curve" }
@@ -101,6 +119,7 @@ fun SpeedCurve(model: EditorModel, clip: Clip) {
         val h = size.height - 2 * inset
         fun y(speed: Float) = inset + height(speed) * h
         drawLine(Tone.line, Offset(0f, y(1f)), Offset(size.width, y(1f)), 1.dp.toPx())
+        drawLine(Tone.paper, Offset(inset + here * w, 0f), Offset(inset + here * w, size.height), 1.5.dp.toPx())
         val path = Path()
         for (n in 0..80) {
             val at = n / 80f
@@ -114,8 +133,15 @@ fun SpeedCurve(model: EditorModel, clip: Clip) {
             drawCircle(Tone.ink, 4.dp.toPx(), o)
         }
     }
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Text(clip.curve.joinToString("  ") { "%.1fx".format(it.speed) }, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium.tabular, color = Tone.muted)
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val near = clip.curve.withIndex().minBy { abs(it.value.at - here) }
+        if (abs(near.value.at - here) > 0.05f) Choice("Add a point", false) {
+            model.clipEdit { it.copy(curve = (it.curve + CurvePoint(here, TimeMap.speedAt(it.curve, here))).sortedBy { p -> p.at }) }
+        } else Choice("Remove this point", false) {
+            // The two ends hold the curve up.
+            if (near.index in 1 until clip.curve.lastIndex) model.clipEdit { it.copy(curve = it.curve.filterIndexed { i, _ -> i != near.index }) } else model.message = "The first and last points have to stay."
+        }
+        androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
         Text("${clock(clip.sourceSpanMs, true)} becomes ${clock(clip.durationMs, true)}", style = MaterialTheme.typography.labelMedium.tabular)
     }
 }
@@ -125,7 +151,8 @@ fun ZoomPanel(model: EditorModel) {
     val c = model.clip ?: return
     val into = (model.positionMs - model.project.clipStart(model.project.clips.indexOf(c))).coerceIn(0, c.durationMs)
     val now = c.poseAt(into)
-    LabeledSlider("Zoom", now.size, 0.2f..4f, "${(now.size * 100).roundToInt()}%") { v -> model.clipEdit("zoom") { it.placed(into) { p -> p.copy(size = v) } } }
+    LabeledSlider("Zoom", now.size, 0.2f..6f, percent(now.size)) { v -> model.clipEdit("zoom") { it.placed(into) { p -> p.copy(size = v) } } }
+    LabeledSlider("Rotation", now.rotation, -180f..180f, "${now.rotation.roundToInt()}°") { v -> model.clipEdit("zoom") { it.placed(into) { p -> p.copy(rotation = if (v in -2f..2f) 0f else v) } } }
     fun move(from: Pose, to: Pose) {
         model.clipEdit { it.copy(place = null, poses = listOf(from.copy(atMs = it.startMs), to.copy(atMs = it.endMs))) }
         model.seek(model.project.clipStart(model.project.clips.indexOfFirst { it.id == c.id }))
@@ -136,6 +163,13 @@ fun ZoomPanel(model: EditorModel) {
         Choice("Slow zoom out", false) { move(Pose(0, size = 1.25f), Pose(0)) }
         Choice("Glide left", false) { move(Pose(0, x = 0.6f, size = 1.25f), Pose(0, x = 0.4f, size = 1.25f)) }
         Choice("Glide right", false) { move(Pose(0, x = 0.4f, size = 1.25f), Pose(0, x = 0.6f, size = 1.25f)) }
+        Choice("Glide up", false) { move(Pose(0, y = 0.6f, size = 1.25f), Pose(0, y = 0.4f, size = 1.25f)) }
+        Choice("Glide down", false) { move(Pose(0, y = 0.4f, size = 1.25f), Pose(0, y = 0.6f, size = 1.25f)) }
+        Choice("Corner to corner", false) { move(Pose(0, x = 0.62f, y = 0.62f, size = 1.3f), Pose(0, x = 0.38f, y = 0.38f, size = 1.3f)) }
+        Choice("Punch in", false) {
+            model.clipEdit { val m = it.startMs + it.sourceSpanMs / 2; it.copy(place = null, poses = listOf(Pose(it.startMs), Pose(m - 1), Pose(m + minOf(180, it.sourceSpanMs / 4), size = 1.4f))) }
+        }
+        Choice("Tilt and settle", false) { move(Pose(0, size = 1.5f, rotation = -8f), Pose(0)) }
     }
     Note("Drag and pinch the picture. To animate it, tap the diamond, move the playhead, and change the picture again.")
 }
@@ -180,10 +214,12 @@ fun CutoutPanel(model: EditorModel) {
 fun OverlayPanel(model: EditorModel) {
     val raw = model.layer?.takeIf { it.kind == LayerKind.VIDEO } ?: return
     val l = raw.at(model.positionMs)
-    LabeledSlider("Size", l.size, 0.1f..2f, "${(l.size * 100).roundToInt()}%") { v -> model.styleEdit("size") { it.copy(size = v) } }
+    LabeledSlider("Size", l.size, 0.1f..3f, percent(l.size)) { v -> model.styleEdit("size") { it.copy(size = v) } }
     LabeledSlider("Opacity", l.opacity, 0.05f..1f, "${(l.opacity * 100).roundToInt()}%") { v -> model.styleEdit("opacity") { it.copy(opacity = v) } }
     LabeledSlider("Corners", l.corner, 0f..1f, "${(l.corner * 100).roundToInt()}") { v -> model.layerEdit("corner") { it.copy(corner = v) } }
-    LabeledSlider("Volume", l.volume, 0f..2f, "${(l.volume * 100).roundToInt()}%") { v -> model.layerEdit("volume") { it.copy(volume = v) } }
+    LabeledSlider("Volume", l.volume, 0f..4f, percent(l.volume)) { v -> model.layerEdit("volume") { it.copy(volume = v) } }
+    LabeledSlider("Rotation", ((l.rotation + 180) % 360 + 360) % 360 - 180, -180f..180f, "${l.rotation.roundToInt()}°") { v -> model.styleEdit("turn") { it.copy(rotation = v) } }
+    Label("Mix with the picture below")
     Chips {
         Choice("Fill the frame", false) { model.styleEdit { it.copy(x = 0.5f, y = 0.5f, rotation = 0f, size = maxOf(1f, it.shape / model.project.aspect)) } }
         Blend.entries.forEach { b -> Choice(b.label, l.blend == b) { model.layerEdit { it.copy(blend = b) } } }
@@ -193,31 +229,183 @@ fun OverlayPanel(model: EditorModel) {
 @Composable
 fun CaptionsPanel(app: AppModel, model: EditorModel) {
     val context = LocalContext.current.applicationContext
-    if (!CaptionMaker.supported) { Note("Automatic captions need a 64-bit phone."); return }
     var language by rememberSaveable { mutableStateOf("auto") }
     var style by rememberSaveable { mutableStateOf(CaptionStyle.KARAOKE) }
+    var kind by rememberSaveable { mutableStateOf(CaptionMaker.Model.FAST) }
+    var english by rememberSaveable { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
+        if (u != null) scope.launch {
+            val text = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openInputStream(u)!!.use { it.readNBytesUpTo(4_000_000).decodeToString() } }.getOrNull() }
+            val found = text?.let { Captions.fromSrt(it, style, model.project.durationMs) }.orEmpty()
+            if (found.isEmpty()) model.message = "No subtitles were found in that file. Pick a .srt or .vtt file." else { model.setCaptions(found); model.panel = null }
+        }
+    }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/x-subrip")) { u ->
+        if (u != null) scope.launch {
+            val ok = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openOutputStream(u, "wt")!!.use { it.write(Captions.toSrt(model.project.layers).toByteArray()) } }.isSuccess }
+            model.message = if (ok) "Subtitles saved." else "That place can't be written to."
+        }
+    }
     Chips {
         CaptionStyle.entries.forEach { s ->
-            Choice(s.label, style == s) {
+            val sample = remember(s) { listOf(Captions.styled(Layer(kind = LayerKind.TEXT, startMs = 0, endMs = 3000, text = "Your words", caption = true, words = listOf(Word("Your", 0, 900), Word("words", 900, 3000)), y = 0.5f), s).copy(y = 0.5f, size = 0.17f, motion = LayerMotion.NONE)) }
+            Tile(s.label, style == s, Modifier.width(92.dp), {
                 style = s
                 if (model.hasCaptions) model.edit { p -> p.copy(layers = p.layers.map { if (it.caption) Captions.styled(it, s) else it }) }
+            }) { LayerExample(model.painter, sample, 1000, true) }
+        }
+    }
+    if (!CaptionMaker.supported) Note("Automatic captions need a 64-bit phone. You can still open a subtitle file.")
+    else {
+        Label("Spoken language")
+        Chips {
+            CaptionMaker.languages.forEach { (code, name) -> Choice(name, language == code) { language = code } }
+            if (more) CaptionMaker.moreLanguages.forEach { (code, name) -> Choice(name, language == code) { language = code } } else Choice("More…", false) { more = true }
+        }
+        Label("Speech model")
+        Chips {
+            CaptionMaker.Model.entries.forEach { m -> Choice(m.label, kind == m) { kind = m } }
+            Choice("Translate to English", english) { english = !english }
+        }
+        val ready = remember(kind) { CaptionMaker.hasModel(context, kind) }
+        Note(if (ready) "Your phone writes the captions itself. Nothing is uploaded." else "The first time, a ${fileSize(kind.bytes)} speech model is downloaded from Hugging Face. After that it works offline, and your video never leaves the phone.")
+        Button({
+            model.pause()
+            val project = model.project
+            app.start("Writing captions") { progress ->
+                model.setCaptions(CaptionMaker.make(context, project, language, style, kind, english, progress))
+                model.panel = null
+                null
+            }
+        }, Modifier.fillMaxWidth()) { Text(if (model.hasCaptions) "Write them again" else if (ready) "Write captions" else "Download and write captions") }
+    }
+    Row(Modifier.padding(top = 8.dp)) {
+        Chips {
+            Choice("Open a subtitle file", false) { open.launch(arrayOf("*/*")) }
+            if (model.hasCaptions) {
+                Choice("Save as subtitle file", false) { save.launch("${model.project.name}.srt") }
+                Choice("Remove all captions", false) { model.edit { p -> p.copy(layers = p.layers.filter { !it.caption }) } }
             }
         }
     }
-    Text("Spoken language", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelMedium, color = Tone.muted)
-    Chips { CaptionMaker.languages.forEach { (code, name) -> Choice(name, language == code) { language = code } } }
-    val ready = remember { CaptionMaker.hasModel(context) }
-    Note(if (ready) "Your phone writes the captions itself. Nothing is uploaded." else "The first time, a ${fileSize(CaptionMaker.MODEL_BYTES)} speech model is downloaded from Hugging Face. After that it works offline, and your video never leaves the phone.")
+}
+
+/** Reads at most [most] bytes, in case someone picks a video by mistake. */
+private fun java.io.InputStream.readNBytesUpTo(most: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(1 shl 16)
+    while (out.size() < most) { val n = read(buffer); if (n < 0) break; out.write(buffer, 0, n) }
+    return out.toByteArray()
+}
+
+@Composable
+fun SteadyPanel(app: AppModel, model: EditorModel) {
+    val c = model.clip ?: return
+    val context = LocalContext.current.applicationContext
+    var level by rememberSaveable { mutableStateOf(Steadiness.MEDIUM) }
+    if (c.steadied) {
+        Note("This clip has been steadied.")
+        OutlinedButton({ model.unrender() }, Modifier.fillMaxWidth()) { Text("Go back to the original") }
+        return
+    }
+    Chips { Steadiness.entries.forEach { s -> Choice(s.label, level == s) { level = s } } }
+    Note("Takes out hand shake. Stronger settings enlarge the picture more to hide the moving edges.")
+    Button({
+        model.pause()
+        app.start("Steadying the clip") { p -> model.steadied(c.id, MotionTools.steady(context, c, level, p)); model.panel = null; null }
+    }, Modifier.fillMaxWidth()) { Text("Steady it") }
+}
+
+@Composable
+fun FollowPanel(app: AppModel, model: EditorModel) {
+    val l = model.layer ?: return
+    val context = LocalContext.current.applicationContext
+    var scale by rememberSaveable { mutableStateOf(true) }
+    val cover = l.kind == LayerKind.COVER
+    Note(if (cover) "Put the cover over what it should hide, then tap Follow." else "Drag and pinch the dashed box around the thing to follow. It works best on something with clear edges.")
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Grow and shrink with it", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = Tone.muted)
+        Switch(scale, { scale = it })
+    }
     Button({
         model.pause()
         val project = model.project
-        app.start("Writing captions") { progress ->
-            model.setCaptions(CaptionMaker.make(context, project, language, style, progress))
-            model.panel = null
+        val at = model.positionMs
+        val box = if (cover) l.coverAt(at) else model.target
+        app.start("Following") { p ->
+            val path = MotionTools.follow(context, project, box, at, l.startMs..l.endMs, p)
+            model.followed(l.id, path, at, scale)
             null
         }
-    }, Modifier.fillMaxWidth()) { Text(if (model.hasCaptions) "Write them again" else if (ready) "Write captions" else "Download and write captions") }
-    if (model.hasCaptions) TextButton({ model.edit { p -> p.copy(layers = p.layers.filter { !it.caption }) } }) { Text("Remove all captions", color = Tone.alert) }
+    }, Modifier.fillMaxWidth(), enabled = l.visibleAt(model.positionMs)) { Text("Follow") }
+    if (l.tracked || cover && l.keys.isNotEmpty()) TextButton({
+        model.layerEdit { val now = it.coverAt(model.positionMs); if (cover) it.copy(keys = emptyList(), x = now.x, y = now.y, coverW = now.w, coverH = now.h) else it.at(model.positionMs).copy(poses = emptyList(), tracked = false) }
+    }) { Text("Stop following", color = Tone.alert) }
+}
+
+@Composable
+fun MaskPanel(model: EditorModel) {
+    val m = model.clip?.mask ?: model.layer?.mask ?: return
+    Chips {
+        MaskShape.entries.forEach { s ->
+            Tile(s.label, m.shape == s, Modifier.width(64.dp), { model.setMask { it.copy(shape = s) } }) {
+                if (s == MaskShape.NONE) NoneMark() else Canvas(Modifier.fillMaxWidth().height(58.dp)) {
+                    // The real shape, drawn point by point at a coarse size.
+                    val sample = Mask(s, size = 0.62f, feather = 0f)
+                    val n = 29
+                    val d = size.width / n
+                    for (y in 0 until n) for (x in 0 until n) { val a = sample.at((x + 0.5f) / n, (y + 0.5f) / n, 1f); if (a > 0.02f) drawRect(Tone.paper.copy(alpha = a), Offset(x * d, y * d), Size(d + 0.6f, d + 0.6f)) }
+                }
+            }
+        }
+    }
+    if (m.shape == MaskShape.NONE) { Note("Shows only part of the picture, in the shape you choose."); return }
+    LabeledSlider("Size", m.size, 0.05f..2.5f, percent(m.size)) { v -> model.setMask { it.copy(size = v) } }
+    LabeledSlider("Width", m.stretch, 0.2f..5f, percent(m.stretch)) { v -> model.setMask { it.copy(stretch = v) } }
+    LabeledSlider("Soft edge", m.feather, 0f..1f, percent(m.feather)) { v -> model.setMask { it.copy(feather = v) } }
+    LabeledSlider("Rotation", ((m.rotation + 180) % 360 + 360) % 360 - 180, -180f..180f, "${m.rotation.roundToInt()}°") { v -> model.setMask { it.copy(rotation = v) } }
+    Chips {
+        Choice("Turn inside out", m.invert) { model.setMask { it.copy(invert = !it.invert) } }
+        Choice("Centre it", false) { model.setMask { it.copy(x = 0.5f, y = 0.5f, rotation = 0f) } }
+    }
+    Note("Drag and pinch on the picture to place it.")
+}
+
+/** Turns typed words into speech with the phone's own voices. */
+@Composable
+fun SpeakPanel(model: EditorModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var text by rememberSaveable { mutableStateOf(model.layer?.takeIf { it.kind == LayerKind.TEXT }?.text.orEmpty()) }
+    var person by rememberSaveable { mutableStateOf<String?>(null) }
+    var language by rememberSaveable { mutableStateOf<String?>(null) }
+    var rate by rememberSaveable { mutableFloatStateOf(1f) }
+    var pitch by rememberSaveable { mutableFloatStateOf(1f) }
+    var speaker by remember { mutableStateOf<Speaker?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { try { speaker = Speaker.open(context) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { problem = e.message } }
+    DisposableEffect(Unit) { onDispose { speaker?.close() } }
+    val people by produceState(emptyList<Speaker.Person>(), speaker) { value = speaker?.let { s -> withContext(Dispatchers.IO) { s.people } }.orEmpty() }
+    OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), placeholder = { Text("What should it say?") }, maxLines = 4)
+    problem?.let { Note(it); return }
+    if (people.isNotEmpty()) {
+        val shown = language ?: people.first().language
+        Label("Language")
+        Chips { people.map { it.language }.distinct().forEach { n -> Choice(n, shown == n) { language = n; person = null } } }
+        Label("Voice")
+        Chips { people.filter { it.language == shown }.forEachIndexed { i, p -> Choice(p.label, if (person == null) i == 0 else person == p.id) { person = p.id } } }
+    }
+    LabeledSlider("Speed", rate, 0.4f..2.5f, "%.1fx".format(rate)) { rate = it }
+    LabeledSlider("Pitch", pitch, 0.5f..2f, "%.1fx".format(pitch)) { pitch = it }
+    Button({
+        val s = speaker ?: return@Button
+        val who = person ?: people.firstOrNull { it.language == (language ?: people.first().language) }?.id
+        model.pause()
+        scope.launch { model.addSpeech(s, text, who, rate, pitch) }
+    }, Modifier.fillMaxWidth(), enabled = text.isNotBlank() && speaker != null && model.busy == null) { Text(model.busy ?: "Add the voice") }
+    Note("Uses the voices installed on your phone, without the internet. You can add more in Android's text-to-speech settings.")
 }
 
 @Composable

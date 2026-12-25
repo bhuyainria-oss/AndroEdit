@@ -148,6 +148,8 @@ class FrameWriter(
     frameRate: Float,
     colour: MediaFormat?,
     private val soundFrom: Uri?,
+    /** The part of [soundFrom] to copy, in microseconds. */
+    private val soundPart: LongRange = 0..Long.MAX_VALUE,
 ) : Closeable {
     private val muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
     private val codec: MediaCodec
@@ -237,6 +239,7 @@ class FrameWriter(
             val t = (0 until x.trackCount).firstOrNull { x.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
             if (t == null) { x.release(); return }
             x.selectTrack(t)
+            if (soundPart.first > 0) x.seekTo(soundPart.first, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
             audioTrack = muxer.addTrack(x.getTrackFormat(t))
             sound = x
         } catch (e: Exception) { x.release() }
@@ -262,8 +265,10 @@ class FrameWriter(
                 val n = x.readSampleData(buffer, 0)
                 if (n < 0) break
                 // Encoders often start a few milliseconds before zero. Those samples are silence and are left out.
-                if (x.sampleTime >= 0) {
-                    a.set(0, n, x.sampleTime, if (x.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                val at = x.sampleTime - soundPart.first
+                if (x.sampleTime > soundPart.last) break
+                if (at >= 0) {
+                    a.set(0, n, at, if (x.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
                     muxer.writeSampleData(audioTrack, buffer, a)
                 }
                 x.advance()

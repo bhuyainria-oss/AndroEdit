@@ -219,8 +219,9 @@ class DeviceTest {
         assertTrue("playback should move, clock shows $clock", clock != "0:00.0")
         if (ui.onAllNodes(hasContentDescription("Pause")).fetchSemanticsNodes().isNotEmpty()) ui.onNode(hasContentDescription("Pause")).performClick()
         ui.onNodeWithText("Text").performClick()
+        ui.onNodeWithText("Add text").performClick()
         shot("3_text")
-        ui.onNodeWithText("Done").performClick()
+        ui.onNode(hasContentDescription("Done")).performClick()
         shot("4_layer")
         ui.runOnUiThread { app.back(); app.open(Screen.Clean(a)) }
         Thread.sleep(2_000)
@@ -231,7 +232,7 @@ class DeviceTest {
         ui.onAllNodesWithText("Collage").onFirst().performScrollTo()
         shot("7_home_lower")
         assertTrue(app.drafts.isNotEmpty())
-        ui.onNode(hasContentDescription("Saved files")).performScrollTo().performClick()
+        ui.onNodeWithText("Files").performClick()
         shot("8_library")
     }
 
@@ -272,7 +273,8 @@ class DeviceTest {
         ui.runOnUiThread { app.back(); app.newProject(listOf(a, a)) }
         ui.waitUntil(20_000) { ui.onAllNodesWithText("Export").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("Text").performClick()
-        ui.onNodeWithText("Done").performClick()
+        ui.onNodeWithText("Add text").performClick()
+        ui.onNode(hasContentDescription("Done")).performClick()
         ui.onNodeWithText("Export").performClick()
         ui.onNodeWithText("480p").performClick()
         shot("11_export_sheet")

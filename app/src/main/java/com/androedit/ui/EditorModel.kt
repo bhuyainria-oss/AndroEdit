@@ -15,6 +15,19 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.transformer.CompositionPlayer
 import com.androedit.media.Compositor
+import com.androedit.media.FxThumbs
+import com.androedit.media.Grades
+import com.androedit.media.MotionTools
+import com.androedit.media.Pcm
+import com.androedit.media.Speaker
+import com.androedit.model.Beats
+import com.androedit.model.CoverKey
+import com.androedit.model.LayerMotion
+import com.androedit.model.Mask
+import com.androedit.model.MaskShape
+import com.androedit.model.TextStyles
+import com.androedit.model.Transition
+import com.androedit.model.VideoFx
 import com.androedit.media.LayerPainter
 import com.androedit.media.MediaProbe
 import com.androedit.media.MediaVault
@@ -44,13 +57,20 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 enum class Panel {
     CUT, SPEED, VOLUME, CROP, TURN, LOOKS, ADJUST, EFFECTS, TRANSITION, CANVAS, TEXT, STYLE, MOTION, STICKER, COVER, SOUND, VOICE,
-    ZOOM, CUTOUT, OVERLAY, CAPTIONS, LIBRARY, TEMPLATE
+    ZOOM, CUTOUT, OVERLAY, CAPTIONS, LIBRARY, TEMPLATE,
+    STEADY, FOLLOW, MASK, SPEAK, TITLES, FX_LAYER
 }
+
+/** Which row of tools shows when nothing on the timeline is chosen. */
+enum class Menu { ROOT, AUDIO, TEXT, OVERLAY }
+enum class TextTab(val label: String) { WRITE("Write"), STYLES("Styles"), FONT("Font"), COLOUR("Colour"), LAYOUT("Layout"), MOTION("Motion") }
 
 sealed interface Pick {
     data class OfClip(val id: String) : Pick
@@ -71,6 +91,40 @@ class EditorModel(private val app: Application, initial: Project, private val on
         private set
     var pick by mutableStateOf<Pick?>(null)
     var panel by mutableStateOf<Panel?>(null)
+    var menu by mutableStateOf(Menu.ROOT)
+    var textTab by mutableStateOf(TextTab.WRITE)
+    /** 0 for effects, 1 for filters. */
+    var fxTab by mutableIntStateOf(0)
+
+    /** Effects and transitions drawn on the user's own picture. */
+    val fxTiles = mutableStateMapOf<VideoFx, Bitmap>()
+    val cutTiles = mutableStateMapOf<Transition, Bitmap>()
+    private var tilesOf = ""
+    private var cutsOf = ""
+
+    suspend fun drawFxTiles(key: String, picture: Bitmap) {
+        if (key == tilesOf && fxTiles.size == VideoFx.entries.size) return
+        tilesOf = key
+        fxTiles.clear()
+        tryTiles { FxThumbs.effects(picture) { f, b -> fxTiles[f] = b } }
+    }
+    suspend fun drawCutTiles(key: String, from: Bitmap, to: Bitmap) {
+        if (key == cutsOf && cutTiles.size == Transition.entries.size - 1) return
+        cutsOf = key
+        cutTiles.clear()
+        tryTiles { FxThumbs.transitions(from, to) { t, b -> cutTiles[t] = b } }
+    }
+    /** The names alone are enough to choose by, so a failure here is not worth a message. */
+    private suspend fun tryTiles(draw: suspend () -> Unit) =
+        try { draw() } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("AndroEdit", "Tiles couldn't be drawn", e); Unit }
+
+    /** What the follower should look for, while its panel is open. */
+    var target by mutableStateOf(CoverKey(0, 0.5f, 0.5f, 0.25f, 0.2f))
+
+    /** Middle lines to draw while something is being dragged onto them. */
+    var guides by mutableStateOf(false to false)
+        private set
+    private var raw: Pose? = null
     var positionMs by mutableLongStateOf(0L)
         private set
     var playing by mutableStateOf(false)
@@ -97,6 +151,7 @@ class EditorModel(private val app: Application, initial: Project, private val on
     var snapLine by mutableStateOf<Long?>(null)
         private set
     private var held: Project? = null
+    private val cutJobs = HashMap<String, Job>()
     private var lateAt = -1L
     private var lateTries = 0
 
@@ -152,6 +207,7 @@ class EditorModel(private val app: Application, initial: Project, private val on
         sync()
     }
 
+    fun rename(name: String) = edit { it.copy(name = name) }
     fun undo() { history.undo(); lastKey = null; sync() }
     fun redo() { history.redo(); lastKey = null; sync() }
 
@@ -215,20 +271,27 @@ class EditorModel(private val app: Application, initial: Project, private val on
     /** What the player has to be rebuilt for. Everything else is either drawn by the editor or read live by the effects. */
     private fun structure(p: Project): Any = p.copy(
         name = "", updatedAt = 0,
-        clips = p.clips.map { if (it.poses.isEmpty() && it.place == null) it else it.copy(poses = emptyList(), place = Pose(0)) },
+        clips = p.clips.map {
+            it.copy(
+                before = null, fxStrength = 0f, mask = if (it.mask.shape == MaskShape.NONE) Mask() else Mask(MaskShape.RECT),
+                poses = emptyList(), place = if (it.poses.isEmpty() && it.place == null) null else Pose(0),
+            )
+        },
         layers = p.layers.mapNotNull {
             when (it.kind) {
-                LayerKind.COVER -> it
+                LayerKind.COVER -> Layer(id = "", kind = it.kind, startMs = 0, endMs = 0)
                 LayerKind.VIDEO -> Layer(id = it.id, kind = it.kind, startMs = it.startMs, endMs = it.endMs, uri = it.uri, trimMs = it.trimMs, volume = it.volume)
+                LayerKind.FX -> Layer(id = it.id, kind = it.kind, startMs = it.startMs, endMs = it.endMs, fx = it.fx)
                 else -> null
             }
         },
+        sounds = p.sounds.map { it.copy(name = "", beats = emptyList()) },
     ) to missing
 
     private fun rebuild(now: Boolean = false) {
         val target = project
         val state = structure(target)
-        fun live(p: Project) = p.layers.filter { it.kind == LayerKind.VIDEO } to p.clips.map { it.poses to it.place }
+        fun live(p: Project) = p.layers.filter { it.kind == LayerKind.VIDEO || it.kind == LayerKind.COVER || it.kind == LayerKind.FX } to p.clips.map { listOf(it.poses, it.place, it.mask, it.fxStrength) }
         val changed = live(stage.project) != live(target)
         stage.project = target
         if (state == built) {
@@ -378,11 +441,20 @@ class EditorModel(private val app: Application, initial: Project, private val on
     }
 
     private fun cutPicture(l: Layer) {
-        if (l.kind != LayerKind.IMAGE || l.cutout.mode == KeyMode.NONE) return
-        scope.launch {
+        if (l.kind != LayerKind.IMAGE || (l.cutout.mode == KeyMode.NONE && l.mask.shape == MaskShape.NONE)) return
+        cutJobs[l.id]?.cancel()
+        cutJobs[l.id] = scope.launch {
+            delay(60)  // while a slider moves, only its latest value is worth the work
             try { withContext(Dispatchers.Default) { painter.prepare(l) } } catch (e: CancellationException) { throw e } catch (e: Exception) { message = "The background couldn't be removed." }
             redraw++
         }
+    }
+
+    fun setMask(change: (Mask) -> Mask) {
+        clip?.let { clipEdit("mask") { it.copy(mask = change(it.mask)) } }
+        val l = layer ?: return
+        layerEdit("mask") { it.copy(mask = change(it.mask)) }
+        if (l.kind == LayerKind.IMAGE) layer?.let { cutPicture(it) }
     }
 
     /** Reads the screen's colour from the frame on show. */
@@ -409,7 +481,7 @@ class EditorModel(private val app: Application, initial: Project, private val on
 
     /** Null when there is nothing to animate at the playhead, otherwise whether a keyframe sits there. */
     val keyHere: Boolean? get() {
-        layer?.let { l -> return if (l.kind == LayerKind.COVER || !l.visibleAt(positionMs)) null else Poses.near(l.poses, positionMs) != null }
+        layer?.let { l -> return if (l.kind == LayerKind.COVER || l.kind == LayerKind.FX || !l.visibleAt(positionMs)) null else Poses.near(l.poses, positionMs) != null }
         val c = clip ?: return null
         val into = intoClip(c) ?: return null
         return Poses.near(c.poses, c.sourceAt(into)) != null
@@ -439,6 +511,42 @@ class EditorModel(private val app: Application, initial: Project, private val on
 
     /** Moves the chosen clip or layer. Animated ones get or update a keyframe at the playhead. */
     fun nudge(dx: Float, dy: Float, zoom: Float, turn: Float) {
+        if (panel == Panel.FOLLOW && layer?.kind != LayerKind.COVER) {
+            target = target.copy(x = (target.x + dx).coerceIn(0f, 1f), y = (target.y + dy).coerceIn(0f, 1f), w = (target.w * zoom).coerceIn(0.04f, 1f), h = (target.h * zoom).coerceIn(0.04f, 1f))
+            return
+        }
+        if (panel == Panel.MASK) {
+            val c = clip
+            val l = layer?.at(positionMs)
+            // The mask belongs to the picture, so it moves at the picture's own scale.
+            val k = if (c != null) intoClip(c)?.let { c.poseAt(it).size } ?: 1f else l?.size ?: return
+            val ky = if (c != null) k else k / (l!!.shape.coerceAtLeast(0.05f)) * project.aspect
+            setMask { it.copy(x = (it.x + dx / k).coerceIn(-0.2f, 1.2f), y = (it.y + dy / ky).coerceIn(-0.2f, 1.2f), size = (it.size * zoom).coerceIn(0.05f, 3f), rotation = it.rotation + turn) }
+            return
+        }
+        val now = spot()
+        if (now == null) { place(dx, dy, zoom, turn); return }
+        // The finger's own path is kept, so that something held to a line lets go again after a short pull.
+        val r = (raw ?: now).let { it.copy(x = it.x + dx, y = it.y + dy, rotation = it.rotation + turn) }
+        raw = r
+        val onX = abs(r.x - 0.5f) < 0.014f
+        val onY = abs(r.y - 0.5f) < 0.010f
+        val quarter = (r.rotation / 90f).roundToInt() * 90f
+        guides = onX to onY
+        place((if (onX) 0.5f else r.x) - now.x, (if (onY) 0.5f else r.y) - now.y, zoom, (if (abs(r.rotation - quarter) < 3f) quarter else r.rotation) - now.rotation)
+    }
+
+    /** Where the thing being dragged is, or null when it has no lines to catch on. */
+    private fun spot(): Pose? {
+        layer?.let { l -> return if (l.kind == LayerKind.COVER) null else l.at(positionMs).pose(0) }
+        val c = clip ?: return null
+        return if (panel == Panel.ZOOM) intoClip(c)?.let { c.poseAt(it) } else null
+    }
+
+    fun startDrag() { raw = null }
+    fun endDrag() { raw = null; guides = false to false }
+
+    private fun place(dx: Float, dy: Float, zoom: Float, turn: Float) {
         val ms = positionMs
         val l = layer
         if (l != null && l.caption && l.poses.isEmpty()) {
@@ -555,11 +663,149 @@ class EditorModel(private val app: Application, initial: Project, private val on
         seek(project.clipStart(project.clips.indexOfFirst { it.id == id }))
     }
 
+    /** Cuts whatever is chosen, or else the clip under the playhead. */
     fun split() {
+        val ms = positionMs
+        val l = layer
+        val s = sound
+        if (l != null || s != null) {
+            val from = l?.startMs ?: s!!.atMs
+            val to = l?.endMs ?: (s!!.atMs + if (s.loop) project.durationMs - s.atMs else s.durationMs)
+            if (ms < from + 100 || ms > to - 100) { message = "Move the playhead over it first, away from its ends."; return }
+            val second = newId()
+            if (l != null) edit { p ->
+                val b = l.copy(id = second, startMs = ms, trimMs = if (l.kind == LayerKind.VIDEO) l.trimMs + ms - l.startMs else l.trimMs, words = l.words.filter { it.startMs >= ms }, motion = LayerMotion.NONE)
+                p.copy(layers = p.layers.flatMap { if (it.id == l.id) listOf(it.copy(endMs = ms, words = it.words.filter { w -> w.startMs < ms }, motionOut = LayerMotion.NONE), b) else listOf(it) })
+            } else edit { p ->
+                val used = (ms - s!!.atMs)
+                if (s.loop && used >= s.durationMs) p.copy(sounds = p.sounds.flatMap { if (it.id == s.id) splitLoop(s, ms, second) else listOf(it) })
+                else p.copy(sounds = p.sounds.flatMap { if (it.id == s.id) listOf(it.copy(endMs = it.startMs + used, loop = false, fadeOutMs = 0), it.copy(id = second, startMs = it.startMs + used, atMs = ms, loop = false, fadeInMs = 0)) else listOf(it) })
+            }
+            pick = if (l != null) Pick.OfLayer(second) else Pick.OfSound(second)
+            return
+        }
         val before = project.clips.size
-        edit { it.splitAt(positionMs) }
+        edit { it.splitAt(ms) }
         if (project.clips.size == before) message = "Move the playhead further into the clip to split it."
-        else pick = Pick.OfClip(project.clips[project.clipIndexAt(positionMs)].id)
+        else pick = Pick.OfClip(project.clips[project.clipIndexAt(ms)].id)
+    }
+
+    /** A repeating sound is cut at the nearest start of a repeat, so both halves still begin on the beat. */
+    private fun splitLoop(s: Sound, ms: Long, second: String): List<Sound> {
+        val rounds = (ms - s.atMs) / s.durationMs
+        val at = s.atMs + rounds * s.durationMs
+        return List(rounds.toInt()) { i -> s.copy(id = if (i == 0) s.id else newId(), atMs = s.atMs + i * s.durationMs, loop = false, fadeInMs = if (i == 0) s.fadeInMs else 0, fadeOutMs = 0) } +
+            s.copy(id = second, atMs = at, fadeInMs = 0)
+    }
+
+    // ---- Newer tools ----------------------------------------------------------------------
+
+    /** Chooses the clip under the playhead and returns it. */
+    fun takeClip(): Clip? = project.clips.getOrNull(project.clipIndexAt(positionMs))?.also { pick = Pick.OfClip(it.id) }
+
+    private fun kept(f: File) = Uri.fromFile(keep(app.filesDir, f)).toString()
+    fun steadied(id: String, r: MotionTools.Rendered) {
+        val file = kept(r.file)
+        edit { p -> p.updateClip(id) { it.steadiedAs(file, r.lengthMs, r.hasSound) } }
+        message = "Steadied. The picture was enlarged by ${((r.zoom - 1) * 100).roundToInt()}% to hide the moving edges."
+    }
+    fun smoothed(id: String, r: MotionTools.Rendered) {
+        val file = kept(r.file)
+        edit { p -> p.updateClip(id) { it.smoothedAs(file, r.lengthMs, r.fps, r.hasSound) } }
+        message = "Done. New frames now fill the gaps in the slow motion."
+    }
+    fun unrender() = clipEdit { it.unrendered() }
+
+    fun followed(id: String, path: List<CoverKey>, atMs: Long, scale: Boolean) {
+        if (path.size < 3) { message = "It was lost straight away. Try a larger box around something with clear edges."; return }
+        val l = project.layers.find { it.id == id } ?: return
+        edit { p -> p.updateLayer(id) { MotionTools.attach(it, path, atMs, scale) } }
+        // It is lost for good when it leaves the picture, and that's worth saying.
+        val end = path.last().atMs
+        message = if (end < l.endMs - 400 && end < project.durationMs - 400) "Followed until ${clock(end, true)}, where it was lost from view." else "It now follows along."
+        panel = null
+    }
+
+    fun addEffect(change: (Layer) -> Layer) {
+        val l = layer
+        if (l?.kind == LayerKind.FX) { layerEdit { change(it) }; return }
+        addLayer { a, b -> change(Layer(kind = LayerKind.FX, startMs = a, endMs = b, shadow = false)) }
+    }
+
+    fun addTitle(t: TextStyles.Title) {
+        val total = project.durationMs
+        val from = if (total - positionMs < 1000) max(0, total - 3000) else positionMs
+        val made = TextStyles.title(t, from, min(total, from + 3000)).filter { it.endMs > it.startMs }
+        edit { it.copy(layers = it.layers + made) }
+        made.firstOrNull()?.let { pick = Pick.OfLayer(it.id) }
+        panel = null
+    }
+
+    /** Moves the chosen layer in front of or behind all the others. */
+    fun restack(front: Boolean) {
+        val l = layer ?: return
+        edit { p -> p.copy(layers = p.layers.filter { it.id != l.id }.let { if (front) it + l else listOf(l) + it }) }
+    }
+
+    /** Puts the clip's own sound on a track of its own. */
+    fun detachSound() {
+        val c = clip ?: return
+        if (!c.hasAudio) return
+        if (!c.steady || c.speed != 1f) { message = "Set the clip back to normal speed first."; return }
+        val s = Sound(uri = c.uri, name = "Clip sound", sourceMs = c.sourceMs, startMs = c.startMs, endMs = c.endMs, atMs = project.clipStart(project.clips.indexOf(c)), volume = if (c.volume > 0) c.volume else 1f, denoise = c.denoise, voice = c.voice, vocals = c.vocals, isVoice = true)
+        edit { p -> p.updateClip(c.id) { it.copy(volume = 0f) }.let { it.copy(sounds = it.sounds + s) } }
+        pick = Pick.OfSound(s.id)
+    }
+
+    private var copied by mutableStateOf<Clip?>(null)
+    val canPaste get() = copied != null && copied?.id != clip?.id
+    fun copyLook() { copied = clip; message = "Copied. Choose another clip and tap Paste look." }
+    fun pasteLook() {
+        val from = copied ?: return
+        clipEdit { it.copy(look = from.look, lookStrength = from.lookStrength, adjust = from.adjust, curves = from.curves, bands = from.bands, lut = from.lut, fx = from.fx, fxStrength = from.fxStrength, mask = from.mask) }
+    }
+
+    val allMuted get() = project.clips.filter { it.hasAudio }.let { it.isNotEmpty() && it.all { c -> c.volume <= 0f } }
+    fun muteAll() { val mute = !allMuted; edit { p -> p.copy(clips = p.clips.map { if (it.hasAudio) it.copy(volume = if (mute) 0f else 1f) else it }) } }
+
+    var busy by mutableStateOf<String?>(null)
+        private set
+
+    fun findBeats() = scope.launch {
+        val s = sound ?: return@launch
+        pause()
+        busy = "Listening for the beat"
+        try {
+            val found = withContext(Dispatchers.Default) { Beats.find(Pcm.mono16k(app, Uri.parse(Sounds.resolve(app, s.uri)))) }
+            if (found.isEmpty()) message = "No steady beat was found."
+            else { edit { p -> p.updateSound(s.id) { it.copy(beats = found) } }; message = "${Beats.tempo(found)} beats a minute. Clips and layers now snap to them." }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { message = "That sound couldn't be read." } finally { busy = null }
+    }
+
+    fun cutToBeats(every: Int) {
+        val s = sound ?: return
+        val before = project.durationMs
+        edit { p -> p.cutToBeats(s.beatsAt(p.durationMs), every) }
+        message = if (project.durationMs == before) "The cuts are already on the beat." else "Every cut now lands on a beat."
+    }
+
+    /** Levels, contrast and colour, set from the frame on show. */
+    fun autoAdjust() = scope.launch {
+        val c = clip ?: return@launch
+        val into = intoClip(c)?.coerceIn(0, c.durationMs - 1) ?: 0
+        val b = withContext(Dispatchers.IO) { if (c.isImage) runCatching { MediaProbe.loadBitmap(app, Uri.parse(c.uri), 320) }.getOrNull() else MediaProbe.frame(app, Uri.parse(c.uri), c.sourceAt(into), maxSide = 320) }
+        if (b == null) message = "That frame couldn't be read." else { val a = Grades.auto(b); edit { p -> p.updateClip(c.id) { it.copy(adjust = a) } } }
+    }
+
+    suspend fun addSpeech(speaker: Speaker, text: String, person: String?, rate: Float, pitch: Float) {
+        busy = "Reading it out"
+        try {
+            val f = speaker.say(app, text, person, rate, pitch)
+            val s = MediaProbe.sound(app, Uri.fromFile(f), min(positionMs, max(0, project.durationMs - 500)), voice = true).copy(name = text.trim().take(24))
+            edit { it.copy(sounds = it.sounds + s) }
+            pick = Pick.OfSound(s.id)
+            panel = null
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { message = e.message } finally { busy = null }
     }
 
     fun clipEdit(key: String? = null, change: (Clip) -> Clip) { val c = clip ?: return; edit(key?.let { it + c.id }) { it.updateClip(c.id, change) } }
@@ -610,10 +856,10 @@ class EditorModel(private val app: Application, initial: Project, private val on
         } catch (e: CancellationException) { throw e } catch (e: Exception) { message = e.message }
     }
 
-    fun loadPeaks(s: Sound) {
-        if (peaks.containsKey(s.uri)) return
-        peaks[s.uri] = FloatArray(0)
-        scope.launch { peaks[s.uri] = QuickTools.peaks(app, Uri.parse(withContext(Dispatchers.IO) { Sounds.resolve(app, s.uri) }), 400) }
+    fun loadPeaks(uri: String) {
+        if (peaks.containsKey(uri)) return
+        peaks[uri] = FloatArray(0)
+        scope.launch { peaks[uri] = QuickTools.peaks(app, Uri.parse(withContext(Dispatchers.IO) { Sounds.resolve(app, uri) }), 600) }
     }
 
     fun duplicate() {

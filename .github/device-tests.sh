@@ -18,6 +18,7 @@ failed=0
 : > logcat.txt
 [[ "$MESSAGE" == *"[only "* ]] && REPEAT="1 2 3" || REPEAT=1
 for again in $REPEAT; do for full in StudioTest#{editorTools,overlayFollowsItsKeyframes,greenScreenDisappears,peopleAreCutOut,curvesFreezesAndZooms,sixtyFramesStaySixty,noiseIsReduced,captionsAreWritten,templatesRender,draftsSurviveDeletedOriginals} \
+  PowerTest#{everyPanelOpens,newColoursMasksAndCuts,shakeIsTakenOut,slowMotionGetsNewFrames,somethingIsFollowed,voicesSingingAndBeats,textIsReadAloud,fontsTilesAndBackups} \
   DeviceTest#{soundIsMixedAndKept,facesAreFound,screens,wholeJourney,quickToolsWork,removesALogoFromAMovingShot,exportsAFullProject}; do
   t=${full#*#}
   [[ "$MESSAGE" == *"[only "* && "$MESSAGE" != *"[only $t]"* ]] && continue

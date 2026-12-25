@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -45,11 +44,12 @@ private fun facts(t: Template) = listOf(if (t.slots == 1) "1 clip" else "${t.slo
 @Composable
 fun TemplateCard(t: Template, onOpen: () -> Unit, onHold: () -> Unit) {
     Column(
-        Modifier.width(168.dp).clip(MaterialTheme.shapes.medium).background(Tone.bench).combinedClickable(onClick = onOpen, onLongClick = onHold).padding(12.dp),
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(Tone.bench).combinedClickable(onClick = onOpen, onLongClick = onHold).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Rhythm(t, 34.dp)
         Text(t.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(t.about, style = MaterialTheme.typography.labelMedium, color = Tone.muted, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(facts(t), style = MaterialTheme.typography.labelSmall.tabular, color = Tone.muted, maxLines = 1)
     }
 }

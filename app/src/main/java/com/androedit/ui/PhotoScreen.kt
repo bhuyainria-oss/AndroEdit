@@ -2,7 +2,6 @@ package com.androedit.ui
 
 import android.graphics.Bitmap
 import android.graphics.Canvas as BitmapCanvas
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import androidx.activity.compose.BackHandler
@@ -31,7 +30,6 @@ import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.EmojiEmotions
-import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
@@ -42,11 +40,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -67,11 +65,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.androedit.media.Gallery
+import com.androedit.media.Grades
 import com.androedit.media.LayerPainter
 import com.androedit.media.MediaProbe
 import com.androedit.media.QuickTools
 import com.androedit.media.RegionRemover
 import com.androedit.model.Adjust
+import com.androedit.model.Band
+import com.androedit.model.Curves
+import com.androedit.model.Grade
 import com.androedit.model.Layer
 import com.androedit.model.LayerKind
 import com.androedit.model.Looks
@@ -83,7 +85,7 @@ import kotlin.math.max
 
 private data class PhotoEdit(
     val base: Bitmap, val crop: com.androedit.model.Box = com.androedit.model.Box(), val turns: Int = 0, val flip: Boolean = false,
-    val look: String = Looks.ORIGINAL, val strength: Float = 1f, val adjust: Adjust = Adjust(), val layers: List<Layer> = emptyList(),
+    val look: String = Looks.ORIGINAL, val strength: Float = 1f, val adjust: Adjust = Adjust(), val curves: Curves = Curves(), val bands: List<Band> = emptyList(), val straighten: Float = 0f, val flipV: Boolean = false, val layers: List<Layer> = emptyList(),
 ) {
     /** The photo with everything except text and stickers applied. */
     fun flat(): Bitmap {
@@ -91,15 +93,25 @@ private data class PhotoEdit(
         val y = (crop.top * base.height).toInt().coerceIn(0, base.height - 1)
         val w = (crop.width * base.width).toInt().coerceIn(1, base.width - x)
         val h = (crop.height * base.height).toInt().coerceIn(1, base.height - y)
-        val m = Matrix().apply { if (flip) postScale(-1f, 1f); postRotate(turns * 90f) }
-        val shaped = Bitmap.createBitmap(base, x, y, w, h, m, true)
-        val out = Bitmap.createBitmap(shaped.width, shaped.height, Bitmap.Config.ARGB_8888)
-        BitmapCanvas(out).drawBitmap(shaped, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(Looks.matrixFor(look, strength, adjust).toAndroid()) })
-        return out
+        val m = Matrix().apply { postScale(if (flip) -1f else 1f, if (flipV) -1f else 1f); postRotate(turns * 90f) }
+        var shaped = Bitmap.createBitmap(base, x, y, w, h, m, true)
+        if (straighten != 0f) {
+            // Turned and enlarged just enough that no empty corners show.
+            val a = Math.toRadians(abs(straighten).toDouble())
+            val sw = shaped.width.toDouble()
+            val sh = shaped.height.toDouble()
+            val k = max((sw * kotlin.math.cos(a) + sh * kotlin.math.sin(a)) / sw, (sw * kotlin.math.sin(a) + sh * kotlin.math.cos(a)) / sh).toFloat()
+            val turned = Bitmap.createBitmap(shaped.width, shaped.height, Bitmap.Config.ARGB_8888)
+            BitmapCanvas(turned).apply { translate(shaped.width / 2f, shaped.height / 2f); rotate(straighten); scale(k, k); translate(-shaped.width / 2f, -shaped.height / 2f); drawBitmap(shaped, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)) }
+            shaped = turned
+        }
+        val out = Grades.apply(shaped, Grade(Looks.matrixFor(look, strength, adjust), adjust, curves, bands), adjust)
+        // Never the original itself, because text is drawn on top of the result.
+        return if (out !== base && out.isMutable) out else out.copy(Bitmap.Config.ARGB_8888, true)
     }
 }
 
-private enum class PhotoTool { CROP, LOOKS, ADJUST, TEXT, STICKER, CLEAN }
+private enum class PhotoTool { CROP, STRAIGHTEN, LOOKS, ADJUST, TEXT, STICKER, CLEAN }
 
 @Composable
 fun PhotoScreen(app: AppModel, screen: Screen.Photo) {
@@ -112,10 +124,12 @@ fun PhotoScreen(app: AppModel, screen: Screen.Photo) {
     var picked by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var lastKey by remember { mutableStateOf<String?>(null) }
+    var adjustTab by remember { mutableIntStateOf(0) }
+    var textTab by remember { mutableIntStateOf(0) }
 
     fun change(key: String? = null, f: (PhotoEdit) -> PhotoEdit) {
         val e = edit ?: return
-        if (key == null || key != lastKey) { undo += e; if (undo.size > 20) undo.removeAt(0) }
+        if (key == null || key != lastKey) { undo += e; if (undo.size > 40) undo.removeAt(0) }
         lastKey = key
         edit = f(e)
     }
@@ -181,20 +195,40 @@ fun PhotoScreen(app: AppModel, screen: Screen.Photo) {
                 PhotoStage(shown, e, painter, picked, Modifier.weight(1f).fillMaxWidth(), { picked = it; if (it == null) tool = null }) { f -> layer("place", f) }
                 Column(Modifier.fillMaxWidth().background(Tone.bench)) {
                     val current = e.layers.find { it.id == picked }
-                    if (tool != null) Column(Modifier.heightIn(max = 290.dp).verticalScroll(rememberScrollState(), enabled = tool != PhotoTool.STICKER).padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        TextButton({ tool = null }, Modifier.align(Alignment.End)) { Text("Done") }
+                    if (tool != null) Column(Modifier.heightIn(max = 290.dp).verticalScroll(rememberScrollState(), enabled = tool != PhotoTool.STICKER && !(tool == PhotoTool.TEXT && textTab == 1)).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Box(Modifier.align(Alignment.End)) { DoneButton { tool = null } }
                         when (tool) {
                             PhotoTool.LOOKS -> {
                                 LookStrip(remember(e.base) { Bitmap.createScaledBitmap(e.base, 160, max(1, 160 * e.base.height / e.base.width), true) }, e.look) { id -> change { it.copy(look = id) } }
                                 if (e.look != Looks.ORIGINAL) LabeledSlider("Strength", e.strength, 0f..1f, "${(e.strength * 100).toInt()}%") { v -> change("look") { it.copy(strength = v) } }
                             }
-                            PhotoTool.ADJUST -> AdjustSliders(e.adjust) { a -> change("adjust") { it.copy(adjust = a) } }
-                            PhotoTool.TEXT -> if (current != null) {
-                                OutlinedTextField(current.text, { t -> layer("text") { it.copy(text = t) } }, Modifier.fillMaxWidth(), maxLines = 3)
-                                Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    com.androedit.model.TypeFace.entries.forEach { f -> Choice(f.label, current.face == f) { layer { it.copy(face = f) } } }
+                            PhotoTool.STRAIGHTEN -> {
+                                LabeledSlider("Straighten", e.straighten, -45f..45f, "%.1f°".format(e.straighten)) { v -> change("straighten") { it.copy(straighten = if (v in -0.4f..0.4f) 0f else v) } }
+                                Chips {
+                                    Choice("Turn left", false) { change { it.copy(turns = (it.turns + 3) % 4) } }
+                                    Choice("Turn right", false) { change { it.copy(turns = (it.turns + 1) % 4) } }
+                                    Choice("Flip sideways", e.flip) { change { it.copy(flip = !it.flip) } }
+                                    Choice("Flip upside down", e.flipV) { change { it.copy(flipV = !it.flipV) } }
                                 }
-                                LayerStyle(current) { key, f -> layer(key, f) }
+                            }
+                            PhotoTool.ADJUST -> {
+                                Tabs(listOf("Basic", "Curves", "Colours"), adjustTab) { adjustTab = it }
+                                when (adjustTab) {
+                                    0 -> AdjustDials(e.adjust, { change { it.copy(adjust = Grades.auto(it.base)) } }) { a -> change("adjust") { it.copy(adjust = a) } }
+                                    1 -> CurveEditor(e.curves) { v -> change("curves") { it.copy(curves = v) } }
+                                    else -> BandEditor(e.bands) { v -> change("bands") { it.copy(bands = v) } }
+                                }
+                            }
+                            PhotoTool.TEXT -> if (current != null) {
+                                val names = TextTab.entries.dropLast(1)
+                                Tabs(names.map { it.label }, textTab) { textTab = it }
+                                when (names[textTab]) {
+                                    TextTab.WRITE -> OutlinedTextField(current.text, { t -> layer("text") { it.copy(text = t) } }, Modifier.fillMaxWidth(), maxLines = 3)
+                                    TextTab.STYLES -> TextStylePicker(painter, current) { key, f -> layer(key, f) }
+                                    TextTab.FONT -> FontPicker(current, { key, f -> layer(key, f) }) { app.message = it }
+                                    TextTab.COLOUR -> TextColours(current) { key, f -> layer(key, f) }
+                                    else -> TextLayout(current) { key, f -> layer(key, f) }
+                                }
                             }
                             PhotoTool.STICKER -> StickerGrid { s ->
                                 val l = Layer(kind = LayerKind.STICKER, startMs = 0, endMs = 1, text = s, size = 0.2f, shadow = false)
@@ -210,9 +244,8 @@ fun PhotoScreen(app: AppModel, screen: Screen.Photo) {
                             ToolButton(Icons.Rounded.Delete, "Delete", tint = Tone.alert) { change { x -> x.copy(layers = x.layers.filter { it.id != picked }) }; picked = null }
                         } else {
                             ToolButton(Icons.Rounded.Crop, "Crop") { tool = PhotoTool.CROP }
-                            ToolButton(Icons.AutoMirrored.Rounded.RotateRight, "Turn") { change { it.copy(turns = (it.turns + 1) % 4) } }
-                            ToolButton(Icons.Rounded.Flip, "Flip") { change { it.copy(flip = !it.flip) } }
-                            ToolButton(Icons.Rounded.Palette, "Looks") { tool = PhotoTool.LOOKS }
+                            ToolButton(Icons.AutoMirrored.Rounded.RotateRight, "Straighten") { tool = PhotoTool.STRAIGHTEN }
+                            ToolButton(Icons.Rounded.Palette, "Filters") { tool = PhotoTool.LOOKS }
                             ToolButton(Icons.Rounded.Tune, "Adjust") { tool = PhotoTool.ADJUST }
                             ToolButton(Icons.Rounded.TextFields, "Text") {
                                 val l = Layer(kind = LayerKind.TEXT, startMs = 0, endMs = 1, text = "Your text")

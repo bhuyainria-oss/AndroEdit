@@ -61,7 +61,7 @@ import kotlinx.coroutines.withContext
 fun CollageScreen(app: AppModel, screen: Screen.Collage) {
     val context = LocalContext.current.applicationContext
     val pictures = remember { mutableStateListOf<Bitmap?>().apply { repeat(screen.uris.size) { add(null) } } }
-    val cells = remember { mutableStateListOf<CollageCell>().apply { repeat(9) { add(CollageCell()) } } }
+    val cells = remember { mutableStateListOf<CollageCell>().apply { repeat(CollageLayouts.MOST) { add(CollageCell()) } } }
     val layouts = remember { CollageLayouts.forCount(screen.uris.size) }
     var layout by remember { mutableIntStateOf(0) }
     var aspect by remember { mutableFloatStateOf(1f) }
@@ -138,10 +138,10 @@ fun CollageScreen(app: AppModel, screen: Screen.Collage) {
                 }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("1:1" to 1f, "4:5" to 0.8f, "9:16" to 9f / 16, "3:4" to 0.75f, "16:9" to 16f / 9).forEach { (n, a) -> Choice(n, aspect == a) { aspect = a } }
+                listOf("1:1" to 1f, "4:5" to 0.8f, "9:16" to 9f / 16, "3:4" to 0.75f, "16:9" to 16f / 9, "4:3" to 4f / 3, "3:2" to 1.5f, "2:3" to 2f / 3, "2:1" to 2f).forEach { (n, a) -> Choice(n, aspect == a) { aspect = a } }
             }
-            LabeledSlider("Spacing", gap, 0f..0.08f, "${(gap * 1000).toInt()}") { gap = it }
-            LabeledSlider("Corners", corner, 0f..0.1f, "${(corner * 1000).toInt()}") { corner = it }
+            LabeledSlider("Spacing", gap, 0f..0.12f, "${(gap * 1000).toInt()}") { gap = it }
+            LabeledSlider("Corners", corner, 0f..0.2f, "${(corner * 1000).toInt()}") { corner = it }
             Row(Modifier.horizontalScroll(rememberScrollState())) { PALETTE.forEach { (c, n) -> Swatch(c, paper == c, "Background: $n") { paper = c } } }
         }
     }

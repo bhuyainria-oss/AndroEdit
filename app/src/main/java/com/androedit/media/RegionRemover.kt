@@ -31,17 +31,9 @@ object RegionRemover {
     suspend fun video(
         context: Context, source: Uri, mask: Bitmap, fromMs: Long, toMs: Long, onProgress: (Float) -> Unit,
     ): Result = withContext(Dispatchers.Default) {
-        val probe = MediaProbe.video(context, source)
-        var input = source
-        var standard: File? = null
-        if (probe.isHdr) {  // the engine works on 8-bit frames
-            standard = Exporter.tempFile(context, "mp4")
-            val item = EditedMediaItem.Builder(MediaItem.fromUri(source)).build()
-            val c = Composition.Builder(EditedMediaItemSequence.withAudioAndVideoFrom(listOf(item)))
-                .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL).build()
-            Exporter.run(context, c, standard, max(probe.bitrate, 20_000_000), onProgress = { onProgress(it * 0.15f) })
-            input = Uri.fromFile(standard)
-        }
+        // The engine works on 8-bit frames.
+        val standard = standardCopy(context, source) { onProgress(it * 0.15f) }
+        val input = standard?.let(Uri::fromFile) ?: source
         val base = if (standard != null) 0.15f else 0f
         val out = Exporter.tempFile(context, "mp4")
         try {
@@ -51,6 +43,18 @@ object RegionRemover {
             out.delete()
             throw e
         } finally { standard?.delete() }
+    }
+
+    /** An ordinary-range copy of an HDR video, or null when it isn't HDR. */
+    suspend fun standardCopy(context: Context, source: Uri, onProgress: (Float) -> Unit): File? {
+        val probe = MediaProbe.video(context, source)
+        if (!probe.isHdr) return null
+        val out = Exporter.tempFile(context, "mp4")
+        val item = EditedMediaItem.Builder(MediaItem.fromUri(source)).build()
+        val c = Composition.Builder(EditedMediaItemSequence.withAudioAndVideoFrom(listOf(item)))
+            .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL).build()
+        Exporter.run(context, c, out, max(probe.bitrate, 20_000_000), onProgress = onProgress)
+        return out
     }
 
     private class Worker(val region: MaskRegion, window: Int) {

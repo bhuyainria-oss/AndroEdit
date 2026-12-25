@@ -1,0 +1,357 @@
+package com.androedit
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Typeface
+import android.net.Uri
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.androedit.media.ExportOptions
+import com.androedit.media.Exporter
+import com.androedit.media.Fonts
+import com.androedit.media.FrameReader
+import com.androedit.media.FrameWriter
+import com.androedit.media.FxThumbs
+import com.androedit.media.LayerPainter
+import com.androedit.media.MediaProbe
+import com.androedit.media.MotionTools
+import com.androedit.media.Pcm
+import com.androedit.media.ProjectFile
+import com.androedit.media.Sounds
+import com.androedit.media.Speaker
+import com.androedit.media.Steadiness
+import com.androedit.model.Backdrop
+import com.androedit.model.Band
+import com.androedit.model.Beats
+import com.androedit.model.CoverKey
+import com.androedit.model.CurveKnot
+import com.androedit.model.Curves
+import com.androedit.model.Layer
+import com.androedit.model.LayerKind
+import com.androedit.model.Mask
+import com.androedit.model.MaskShape
+import com.androedit.model.Project
+import com.androedit.model.Ratio
+import com.androedit.model.Sound
+import com.androedit.model.Template
+import com.androedit.model.Transition
+import com.androedit.model.VideoFx
+import com.androedit.model.Vocals
+import com.androedit.model.VoiceFx
+import com.androedit.ui.AppModel
+import com.androedit.ui.Screen
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.nio.ByteBuffer
+import kotlin.math.abs
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/** Checks the third version's tools on real frames, real sound and the real screen. */
+@RunWith(AndroidJUnit4::class)
+class PowerTest {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    private val context: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val w = 640
+    private val h = 360
+
+    private class Yuv(val y: Int, val u: Int, val v: Int)
+    private val blue = Yuv(70, 190, 100)
+    private val red = Yuv(90, 100, 220)
+    private val white = Yuv(235, 128, 128)
+
+    private fun video(name: String, frames: Int, fps: Int = 30, paint: (Int, Int, Int) -> Yuv): Uri {
+        val out = File(context.cacheDir, name)
+        val f = ByteBuffer.allocateDirect(w * h * 3 / 2)
+        FrameWriter(context, out, w, h, 0, 8_000_000, fps.toFloat(), null, null).use { writer ->
+            for (t in 0 until frames) {
+                f.clear()
+                for (y in 0 until h) for (x in 0 until w) f.put(paint(x, y, t).y.toByte())
+                for (y in 0 until h / 2) for (x in 0 until w / 2) f.put(paint(x * 2, y * 2, t).u.toByte())
+                for (y in 0 until h / 2) for (x in 0 until w / 2) f.put(paint(x * 2, y * 2, t).v.toByte())
+                writer.write(f, t * 1_000_000L / fps)
+            }
+            writer.finish()
+        }
+        return Uri.fromFile(out)
+    }
+
+    /** A picture with detail everywhere, so movement can be measured. */
+    private fun texture(x: Float, y: Float) =
+        (118 + 42 * sin(x * 0.071f) * sin(y * 0.083f) + 30 * sin(x * 0.19f + y * 0.13f) + 22 * sin(x * 0.037f - y * 0.21f)).toInt().coerceIn(16, 235)
+    private fun grey(v: Int) = Yuv(v, 128, 128)
+
+    private fun asset(name: String): Uri {
+        val out = File(context.cacheDir, name)
+        InstrumentationRegistry.getInstrumentation().context.assets.open(name).use { i -> out.outputStream().use { i.copyTo(it) } }
+        return Uri.fromFile(out)
+    }
+    private fun say(text: String) = println("AndroEdit: $text")
+    private suspend fun export(p: Project) = Uri.fromFile(Exporter.project(context, p, ExportOptions(shortSide = 360)) {})
+    private fun at(uri: Uri, ms: Long, x: Float = 0.5f, y: Float = 0.5f): Int = MediaProbe.frame(context, uri, ms)!!.copy(Bitmap.Config.ARGB_8888, false).let { it.getPixel((x * (it.width - 1)).toInt(), (y * (it.height - 1)).toInt()) }
+    private fun name(c: Int): String {
+        val r = Color.red(c); val g = Color.green(c); val b = Color.blue(c)
+        return when { minOf(r, g, b) > 190 -> "white"; maxOf(r, g, b) < 40 -> "black"; r > g + 40 && r > b + 25 -> "red"; b > r + 40 && b > g + 20 -> "blue"; r > b + 40 && g > b + 40 -> "yellow"; maxOf(r, g, b) - minOf(r, g, b) < 24 -> "grey"; else -> "%06x".format(c and 0xFFFFFF) }
+    }
+
+    /** The average change from one frame to the next, away from the edges. */
+    private fun movement(uri: Uri): Double {
+        FrameReader(context, uri).use { r ->
+            var a = ByteBuffer.allocateDirect(r.frameBytes)
+            var b = ByteBuffer.allocateDirect(r.frameBytes)
+            r.read(a)
+            var sum = 0.0
+            var n = 0
+            while (r.read(b) >= 0) {
+                for (y in 60 until 300 step 6) for (x in 80 until 560 step 6) { sum += abs((a.get(y * r.width + x).toInt() and 255) - (b.get(y * r.width + x).toInt() and 255)); n++ }
+                val t = a; a = b; b = t
+            }
+            return sum / n
+        }
+    }
+
+    @Test fun shakeIsTakenOut() = runBlocking {
+        val dx = FloatArray(60) { 7 * sin(it * 1.9f) + 4 * sin(it * 0.83f + 1) }
+        val dy = FloatArray(60) { 6 * sin(it * 1.4f + 2) + 3 * sin(it * 2.3f) }
+        val clip = MediaProbe.clip(context, video("shaky.mp4", 60) { x, y, t -> grey(texture(x + dx[t], y + dy[t])) })
+        val began = System.currentTimeMillis()
+        val r = MotionTools.steady(context, clip, Steadiness.STRONG) {}
+        val before = movement(Uri.parse(clip.uri))
+        val after = movement(Uri.fromFile(r.file))
+        say("steady: change between frames %.1f to %.1f, zoom %.2f, ${System.currentTimeMillis() - began} ms".format(before, after, r.zoom))
+        assertTrue(after < before * 0.35)
+        assertEquals(clip.durationMs.toDouble(), MediaProbe.video(context, Uri.fromFile(r.file)).durationMs.toDouble(), 120.0)
+    }
+
+    @Test fun slowMotionGetsNewFrames() = runBlocking {
+        val clip = MediaProbe.clip(context, video("fast.mp4", 30) { x, y, t -> grey(texture(x - 6f * t, y.toFloat())) }).copy(speed = 0.25f)
+        val r = MotionTools.smooth(context, clip) {}
+        val v = MediaProbe.video(context, Uri.fromFile(r.file))
+        FrameReader(context, Uri.fromFile(r.file)).use { reader ->
+            val f = ByteBuffer.allocateDirect(reader.frameBytes)
+            var n = 0
+            var err = 0.0
+            var count = 0
+            while (reader.read(f) >= 0) {
+                // Every frame should show the scene as it would have been at that exact moment.
+                val t = n * 0.25f * 30 / r.fps
+                if (n in 8..90) for (y in 80 until 280 step 8) for (x in 200 until 600 step 8) { val d = (f.get(y * reader.width + x).toInt() and 255) - texture(x - 6f * t, y.toFloat()); err += d * d; count++ }
+                n++
+            }
+            val psnr = 10 * kotlin.math.log10(255.0 * 255 / (err / count))
+            say("smooth: $n frames, ${v.durationMs} ms, %.1f dB".format(psnr))
+            assertTrue("got $psnr", psnr > 27)
+            assertEquals(4_000.0, v.durationMs.toDouble(), 150.0)
+        }
+    }
+
+    @Test fun somethingIsFollowed() = runBlocking {
+        fun cx(t: Int) = 150 + t * 5
+        fun cy(t: Int) = 120 + (60 * sin(t * 0.08f)).toInt()
+        val clip = MediaProbe.clip(context, video("target.mp4", 60) { x, y, t ->
+            val u = x - cx(t); val v = y - cy(t)
+            if (abs(u) < 34 && abs(v) < 34) (if ((u + 40) / 12 % 2 == (v + 40) / 12 % 2) red else white) else grey(texture(x.toFloat(), y.toFloat()))
+        })
+        val p = Project(clips = listOf(clip))
+        val path = MotionTools.follow(context, p, CoverKey(0, cx(30) / 640f, cy(30) / 360f, 76f / 640, 76f / 360), 1_000, 0L..2_000L) {}
+        val worst = path.maxOf { k -> val t = k.atMs * 30 / 1000f; val i = t.toInt().coerceIn(0, 59); maxOf(abs(k.x - (150 + t * 5) / 640f), abs(k.y - cy(i) / 360f)) }
+        say("follow: ${path.size} positions from ${path.first().atMs} to ${path.last().atMs} ms, worst error %.3f".format(worst))
+        assertTrue(path.first().atMs < 150 && path.last().atMs > 1_800)
+        assertTrue("worst error $worst", worst < 0.03f)
+        val moved = MotionTools.attach(Layer(kind = LayerKind.TEXT, startMs = 0, endMs = 2_000, text = "hi", x = path[path.size / 2].x), path, 1_000, false)
+        assertTrue(moved.tracked && moved.at(1_900).x > moved.at(100).x + 0.3f)
+    }
+
+    @Test fun newColoursMasksAndCuts() = runBlocking {
+        val b = MediaProbe.clip(context, video("blue3.mp4", 60) { _, _, _ -> blue })
+        val r = MediaProbe.clip(context, video("red3.mp4", 60) { _, _, _ -> red })
+        val seen = LinkedHashMap<String, String>()
+        val masked = export(Project(clips = listOf(b.copy(mask = Mask(MaskShape.OVAL, size = 0.6f)))))
+        seen["mask middle"] = name(at(masked, 500)); seen["mask corner"] = name(at(masked, 500, 0.05f, 0.08f))
+        seen["red without colour"] = name(at(export(Project(clips = listOf(r.copy(bands = List(8) { Band(sat = if (it == 0 || it == 7) -1f else 0f) })))), 500))
+        seen["curve to black"] = name(at(export(Project(clips = listOf(r.copy(curves = Curves(all = listOf(CurveKnot(0f, 0f), CurveKnot(1f, 0f))))))), 500))
+        val joined = export(Project(clips = listOf(b.copy(transition = Transition.DISSOLVE, transitionMs = 1000), r)))
+        seen["before the dissolve"] = name(at(joined, 1_000)); seen["after it"] = name(at(joined, 3_000))
+        val mix = at(joined, 2_000)
+        say("dissolve middle %06x".format(mix and 0xFFFFFF))
+        val wiped = export(Project(clips = listOf(b.copy(transition = Transition.WIPE, transitionMs = 1000), r)))
+        seen["wipe shows both"] = listOf(0.05f, 0.95f).map { name(at(wiped, 2_000, it)) }.sorted().joinToString("+")
+        val fx = export(Project(clips = listOf(b), layers = listOf(Layer(kind = LayerKind.FX, startMs = 500, endMs = 1_200, fx = VideoFx.INVERT, fxStrength = 1f))))
+        seen["before the effect"] = name(at(fx, 200)); seen["during"] = name(at(fx, 800)); seen["after"] = name(at(fx, 1_600))
+        val look = export(Project(clips = listOf(r), layers = listOf(Layer(kind = LayerKind.FX, startMs = 0, endMs = 2_000, look = "noir"))))
+        seen["filter layer"] = name(at(look, 800))
+        val cover = export(Project(clips = listOf(b), layers = listOf(Layer(kind = LayerKind.COVER, startMs = 0, endMs = 2_000, solid = 0xFFFFFFFF, coverW = 0.4f, coverH = 0.4f))))
+        seen["solid cover"] = name(at(cover, 800)); seen["beside it"] = name(at(cover, 800, 0.1f))
+        val framed = export(Project(clips = listOf(b), ratio = Ratio.SQUARE, backdrop = Backdrop.COLOUR, backColor = 0xFFFFFFFF))
+        seen["canvas colour"] = name(at(framed, 500, 0.5f, 0.05f))
+        say("new picture tools: $seen")
+        assertTrue(Color.red(mix) > 50 && Color.blue(mix) > 50)
+        assertEquals(
+            listOf("blue", "black", "grey", "black", "blue", "red", "blue+red", "blue", "yellow", "blue", "grey", "white", "blue", "white"), seen.values.toList(),
+        )
+    }
+
+    private fun level(a: FloatArray) = sqrt(a.sumOf { it * it.toDouble() } / a.size)
+
+    @Test fun voicesSingingAndBeats() = runBlocking {
+        val still = MediaProbe.clip(context, asset("face.jpg")).copy(endMs = 5_000)
+        val voice = MediaProbe.sound(context, asset("speech.m4a"), 0, voice = true)
+        suspend fun heard(s: Sound) = Pcm.mono16k(context, export(Project(clips = listOf(still), sounds = listOf(s))))
+        /** How often the sound crosses zero says roughly how high it is. */
+        fun height(a: FloatArray): Double { var n = 0; for (i in 1 until a.size) if ((a[i] > 0.004f) != (a[i - 1] > 0.004f)) n++; return n * 8_000.0 / a.size }
+        val plain = heard(voice)
+        val pitches = listOf(VoiceFx.DEEP, VoiceFx.HIGH, VoiceFx.PHONE, VoiceFx.HALL).associateWith { heard(voice.copy(voice = it)) }
+        say("voice height ${height(plain).toInt()} Hz, " + pitches.map { (k, v) -> "${k.label} ${height(v).toInt()} Hz at level %.3f".format(level(v)) })
+        assertTrue(height(pitches.getValue(VoiceFx.HIGH)) > height(plain) * 1.1 && height(pitches.getValue(VoiceFx.DEEP)) < height(plain) * 0.93)
+        assertTrue(pitches.values.all { level(it) > level(plain) * 0.25 && abs(it.size - plain.size) < 4_000 })
+        // Speech in both channels alike counts as singing in the middle.
+        val file = Sounds.file(context, "street_light")
+        val music = Sound(uri = Uri.fromFile(file).toString(), name = "", sourceMs = 13_714)
+        val less = heard(music.copy(vocals = Vocals.WITHOUT))
+        say("music level %.3f, with less singing %.3f".format(level(heard(music)), level(less)))
+        assertTrue(level(less) > 0.005)
+        val tempo = Beats.tempo(Beats.find(Pcm.mono16k(context, Uri.fromFile(file))))
+        say("street light runs at $tempo, really 140")
+        assertTrue(tempo in 137..143 || tempo in 68..72)
+    }
+
+    @Test fun textIsReadAloud() = runBlocking {
+        val speaker = try { Speaker.open(context) } catch (e: Exception) { say("no voice on this device: ${e.message}"); return@runBlocking }
+        try {
+            say("voices: ${speaker.people.size}, first ${speaker.people.firstOrNull()}")
+            val f = try { speaker.say(context, "Hello from the editor", speaker.people.firstOrNull()?.id, 1f, 1f) } catch (e: Exception) { say("the voice didn't answer: ${e.message}"); return@runBlocking }
+            val s = MediaProbe.sound(context, Uri.fromFile(f), 0)
+            say("speech is ${s.sourceMs} ms")
+            assertTrue(s.sourceMs in 500..6_000)
+        } finally { speaker.close() }
+    }
+
+    @Test fun fontsTilesAndBackups() = runBlocking {
+        val painter = LayerPainter(context)
+        val widths = Fonts.bundled.map { f ->
+            assertTrue("${f.label} loads", Fonts.typeface(context, f.id) !== Typeface.DEFAULT_BOLD)
+            painter.halfExtent(Layer(kind = LayerKind.TEXT, startMs = 0, endMs = 1, text = "Sample", font = f.id)).first
+        }
+        assertTrue("fonts differ", widths.map { (it * 10_000).toInt() }.toSet().size > 14)
+
+        val face = MediaProbe.loadBitmap(context, asset("face.jpg"), 400)
+        val tiles = HashMap<String, Bitmap>()
+        FxThumbs.effects(face) { f, b -> tiles[f.name] = b }
+        FxThumbs.transitions(face, Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888).also { it.eraseColor(Color.BLUE) }) { t, b -> tiles["t" + t.name] = b }
+        fun print(b: Bitmap) = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+        val base = print(tiles.getValue("NONE"))
+        val same = tiles.filter { (k, v) -> k != "NONE" && print(v).let { p -> p.indices.count { i -> abs(Color.green(p[i]) - Color.green(base[i])) > 6 } < p.size / 100 } }.keys
+        say("${tiles.size} tiles drawn, too close to the plain picture: $same")
+        assertEquals(VideoFx.entries.size + Transition.entries.size - 1, tiles.size)
+        assertTrue("$same", same.size <= 2)
+
+        val clip = MediaProbe.clip(context, video("backup.mp4", 20) { _, _, _ -> blue })
+        val p = Project(name = "Trip", clips = listOf(clip), layers = listOf(Layer(kind = LayerKind.TEXT, startMs = 0, endMs = 500, text = "hi")), sounds = listOf(Sound(uri = Template.BUILT_IN + "pop", name = "Pop", sourceMs = 90)))
+        val zip = File(context.cacheDir, "trip.zip")
+        ProjectFile.save(context, p, Uri.fromFile(zip)) {}
+        File(Uri.parse(clip.uri).path!!).delete()
+        val back = ProjectFile.open(context, Uri.fromFile(zip))
+        assertEquals("Trip", back.name)
+        assertEquals("hi", back.layers.single().text)
+        assertEquals("blue", name(at(Uri.parse(back.clips.single().uri), 200)))
+    }
+
+    // ---- The screen -----------------------------------------------------------------------
+
+    /** Reports labels that don't fit, and buttons that are tiny or lie on top of each other. */
+    private fun audit(name: String) {
+        val cut = ui.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes().mapNotNull { n ->
+            val r = mutableListOf<TextLayoutResult>()
+            n.config[SemanticsActions.GetTextLayoutResult].action?.invoke(r)
+            r.firstOrNull()?.takeIf { t -> t.didOverflowHeight || (0 until t.lineCount).any { t.isLineEllipsized(it) || t.getLineRight(it) - t.getLineLeft(it) > t.size.width + 1.5f } }?.layoutInput?.text?.text
+        }.distinct()
+        val density = context.resources.displayMetrics.density
+        val buttons = ui.onAllNodes(hasClickAction()).fetchSemanticsNodes().filter { it.boundsInRoot.width > 0 && it.boundsInRoot.height > 0 }
+        fun label(n: SemanticsNode) = (n.config.getOrNull(SemanticsProperties.Text)?.joinToString("") ?: n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString("") ?: "?").take(18)
+        val tiny = buttons.filter { minOf(it.size.width, it.size.height) < 30 * density }.map { "${label(it)} ${(it.size.width / density).toInt()}x${(it.size.height / density).toInt()}" }.distinct()
+        val over = mutableListOf<String>()
+        for (i in buttons.indices) for (j in 0 until i) {
+            val a = buttons[i].boundsInRoot; val b = buttons[j].boundsInRoot
+            val w = minOf(a.right, b.right) - maxOf(a.left, b.left)
+            val h = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
+            val inside = (w >= a.width - 1 && h >= a.height - 1) || (w >= b.width - 1 && h >= b.height - 1)
+            if (w > 6 * density && h > 6 * density && !inside) over += "${label(buttons[i])} over ${label(buttons[j])}"
+        }
+        if (cut.isNotEmpty() || tiny.isNotEmpty() || over.isNotEmpty()) say("look at $name: cut $cut, tiny $tiny, overlapping ${over.distinct().take(8)}")
+    }
+
+    private fun shot(name: String): Bitmap {
+        ui.waitForIdle()
+        Thread.sleep(700)
+        audit(name)
+        val b = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()!!
+        val dir = File(context.getExternalFilesDir(null), "shots").apply { mkdirs() }
+        File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return b.copy(Bitmap.Config.ARGB_8888, false)
+    }
+
+    private fun tap(text: String) {
+        ui.waitForIdle()
+        val byText = ui.onAllNodesWithText(text)
+        val node = (if (byText.fetchSemanticsNodes().isNotEmpty()) byText else ui.onAllNodes(hasContentDescription(text))).onFirst()
+        runCatching { node.performScrollTo() }
+        node.performClick()
+    }
+
+    @Test fun everyPanelOpens() {
+        val app = ViewModelProvider(ui.activity)[AppModel::class.java]
+        val a = runBlocking { MediaProbe.clip(context, asset("sound.mp4")) }
+        val b = runBlocking { MediaProbe.clip(context, asset("face.jpg")) }
+        val p = Project(name = "Panels", clips = listOf(a, b), sounds = listOf(Sound(uri = Template.BUILT_IN + "night_drive", name = "Night drive", sourceMs = 16_000, loop = true)))
+        ui.runOnUiThread { app.open(Screen.Editor(p)) }
+        ui.waitUntil(20_000) { ui.onAllNodesWithText("Export").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(2_500)
+        shot("p01_editor")
+        tap("Effects"); Thread.sleep(3_000); shot("p02_effects"); tap("Glitch"); shot("p03_effect_added"); tap("Filters"); tap("Honey"); shot("p04_filter"); tap("Done"); tap("Back to all tools")
+        tap("Text"); shot("p05_text_menu"); tap("Title templates"); shot("p06_titles"); tap("Lower third"); shot("p07_title_added")
+        for (t in listOf("Styles", "Font", "Colour", "Layout", "Motion")) { tap(t); shot("p08_text_$t"); tap("Done") }
+        tap("Follow"); shot("p09_follow"); tap("Done"); tap("Back to all tools"); tap("Back to all tools")
+        tap("Audio"); shot("p10_audio_menu"); tap("Text to speech"); Thread.sleep(2_000); shot("p11_speak"); tap("Done"); tap("Back to all tools")
+        tap("Night drive"); tap("Level"); tap("Voice"); shot("p12_voice"); tap("Beats"); tap("Find the beats")
+        ui.waitUntil(30_000) { ui.onAllNodesWithText("Every 2nd").fetchSemanticsNodes().isNotEmpty() }
+        shot("p13_beats"); tap("Done"); tap("Back to all tools")
+        tap("Edit"); shot("p14_clip_tools")
+        for (t in listOf("Speed", "Volume", "Zoom", "Filters", "Effects", "Transition", "Mask", "Steady", "Turn")) { tap(t); Thread.sleep(600); shot("p15_$t"); if (t == "Mask") { tap("Heart"); shot("p16_heart") }; tap("Done") }
+        tap("Adjust"); shot("p17_adjust"); tap("Auto"); Thread.sleep(1_500); tap("Curves"); shot("p18_curves"); tap("Contrast"); tap("Colours"); shot("p19_colours"); tap("Done")
+        tap("Crop"); shot("p20_crop"); tap("Apply crop")
+        tap("Back to all tools"); tap("Canvas"); shot("p21_canvas"); tap("Done"); tap("Full screen"); shot("p22_full"); tap("Leave full screen")
+        tap("Mute clips"); tap("Unmute")
+        ui.runOnUiThread { app.back() }
+        shot("p23_home")
+        val saved = app.drafts.first { it.id == p.id }
+        say("panels left: fx ${saved.layers.filter { it.kind == LayerKind.FX }.map { "${it.fx} ${it.look}" }}, text ${saved.layers.count { it.kind == LayerKind.TEXT }}, beats ${saved.sounds.first().beats.size}, mask ${saved.clips[0].mask.shape}, adjust ${saved.clips[0].adjust}, curves flat ${saved.clips[0].curves.isFlat}")
+        assertTrue(saved.layers.any { it.kind == LayerKind.FX && it.fx == VideoFx.GLITCH && it.look == "honey" })
+        assertEquals(2, saved.layers.count { it.kind == LayerKind.TEXT })
+        assertTrue(saved.sounds.first().beats.size > 10)
+        assertTrue(saved.clips.any { it.mask.shape == MaskShape.HEART } && saved.clips.any { !it.curves.isFlat } && saved.clips.any { it.adjust.sharpness > 0 })
+        tap("Templates"); shot("p24_templates"); tap("Files"); shot("p25_files"); tap("Edit"); tap("All tools"); shot("p26_all_tools")
+        ui.runOnUiThread { app.open(Screen.Photo(Uri.parse(b.uri))) }
+        Thread.sleep(2_500)
+        tap("Straighten"); shot("p27_straighten"); tap("Done"); tap("Adjust"); shot("p28_photo_adjust"); tap("Done"); tap("Text"); tap("Styles"); shot("p29_photo_text")
+    }
+}
