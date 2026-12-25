@@ -1,4 +1,5 @@
 #include "mark.h"
+#include "region_fill.h"
 
 #include <algorithm>
 #include <cmath>
@@ -236,7 +237,7 @@ bool Finder::analyse(Net* net) {
     }
   });
   std::vector<float> best(N);
-  std::vector<uint8_t> found(N, 0);
+  std::vector<uint8_t> found(N, 0), kind(N, 0), way(N, 0);  // which way a spot stands out: brighter or darker, by channel
   float strongest = 0;
   std::vector<uint8_t> med(N);
   std::vector<int> spots; for (size_t i = 0; i < N; i++) if (ring[i]) spots.push_back(int(i));
@@ -260,7 +261,7 @@ bool Finder::analyse(Net* net) {
           if (m == 0) continue;
           int same = 0; for (int t = 0; t < T; t++) same += (p[t] > 0) == (m > 0) && p[t] != 0;
           // A mark is there in every frame. What moves behind it is not.
-          if (same > 0.8f * float(T)) { float& o = best[size_t(spots[size_t(s)])]; o = std::max(o, std::fabs(float(m)) * gain); }
+          if (same > 0.8f * float(T)) { size_t q = size_t(spots[size_t(s)]); float d = std::fabs(float(m)) * gain; if (d > best[q]) { best[q] = d; kind[q] = uint8_t(c * 2 + (m > 0)); } }
         }
       });
     }
@@ -271,9 +272,24 @@ bool Finder::analyse(Net* net) {
     if (top < 7 || top < floor * 1.6f || top < strongest * 0.5f) continue;
     strongest = std::max(strongest, top);
     float limit = std::max({3.6f, std::min(floor * 1.15f, top * 0.45f), top * 0.09f});
-    for (size_t i = 0; i < N; i++) if (zone[i] && best[i] > limit) found[i] = 1;
+    for (size_t i = 0; i < N; i++) if (zone[i] && best[i] > limit) { if (!found[i]) way[i] = kind[i]; found[i] = 1; }
   }
   if (strongest == 0) { frames_.clear(); return false; }
+  // Between the letters of a bright text the picture looks dark by comparison, always. But it changes as the video plays,
+  // and a mark does not, so those gaps can be told apart and kept.
+  {
+    std::vector<float> stir(N, 0), around;
+    std::vector<int> v(static_cast<size_t>(T));
+    for (int i : spots) {
+      for (int t = 0; t < T; t++) v[size_t(t)] = small[size_t(t)][size_t(i) * 3];
+      std::nth_element(v.begin(), v.begin() + T / 2, v.end()); int m = v[size_t(T / 2)];
+      float d = 0; for (int x : v) d += float(std::abs(x - m)); stir[size_t(i)] = d / float(T);
+      if (!zone[size_t(i)]) around.push_back(stir[size_t(i)]);
+    }
+    float usual = around.empty() ? 0 : medianOf(around); size_t votes[6] = {0};
+    for (size_t i = 0; i < N; i++) if (found[i] && stir[i] < 0.6f * usual) votes[way[i]]++;
+    if (usual > 4) for (size_t i = 0; i < N; i++) if (found[i] && votes[way[i]] < votes[way[i] ^ 1] && stir[i] > 0.6f * usual) found[i] = 0;
+  }
   // Specks are noise.
   std::vector<uint8_t> seen(N, 0); std::vector<int> stack, blob;
   for (size_t i = 0; i < N; i++) {
@@ -296,8 +312,36 @@ bool Finder::analyse(Net* net) {
   for (int y = 0; y < h_; y++) for (int x = 0; x < w_; x++) shape_[size_t(y) * w_ + x] = found[size_t(std::min(y / f, h - 1)) * w + std::min(x / f, w - 1)];
   exact_ = true;
   estimateOpacity(net);
+  if (net && opacity_ >= 1) compareMethods(net);
   frames_.clear();
   return true;
+}
+
+// Hides a piece of the picture that is really there, right beside the mark, and sees which way of filling brings it back
+// better: the network alone, or the network followed by texture copied from nearby. The second wins on patterned things.
+void Finder::compareMethods(Net* net) {
+  texture_ = false;
+  int x0 = w_, y0 = h_, x1 = 0, y1 = 0;
+  for (int y = 0; y < h_; y++) for (int x = 0; x < w_; x++) if (shape_[size_t(y) * w_ + x]) { x0 = std::min(x0, x); x1 = std::max(x1, x + 1); y0 = std::min(y0, y); y1 = std::max(y1, y + 1); }
+  int bw = x1 - x0, bh = y1 - y0, gap = std::max(4, int(8 * scale_));
+  int moves[4][2] = {{0, bh + gap}, {0, -bh - gap}, {bw + gap, 0}, {-bw - gap, 0}};
+  std::vector<uint8_t> a(shape_.size() * 3), b, hole(shape_.size());
+  double plain = 0, copied = 0; int tests = 0;
+  for (int k = 0; k < 4 && tests < 4; k++) {
+    int dx = moves[k][0], dy = moves[k][1];
+    if (x0 + dx < 2 || y0 + dy < 2 || x1 + dx > w_ - 2 || y1 + dy > h_ - 2) continue;
+    // The mark itself stays out of it: neither copied from nor counted.
+    std::vector<uint8_t> count(shape_.size(), 0);
+    hole = shape_;
+    for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) if (shape_[size_t(y) * w_ + x]) { size_t q = size_t(y + dy) * w_ + x + dx; if (!shape_[q]) { hole[q] = 1; count[q] = 1; } }
+    for (int half = 0; half < 2; half++, tests++) {
+      const std::vector<uint8_t>& f = frames_[frames_.size() * size_t(1 + 2 * ((k + half * 2) % 4)) / 8];
+      if (!net->fill(f.data(), w_, h_, hole.data(), a.data())) return;
+      b = a; regionfill::refill(f.data(), w_, h_, hole.data(), b.data(), 1);
+      for (size_t i = 0; i < count.size(); i++) if (count[i]) { double p = double(a[i * 3]) - f[i * 3], q = double(b[i * 3]) - f[i * 3]; plain += p * p; copied += q * q; }
+    }
+  }
+  texture_ = tests > 0 && copied < 0.85 * plain;
 }
 
 // ---- See-through marks --------------------------------------------------------------------
@@ -392,7 +436,11 @@ void Finder::estimateOpacity(Net* net) {
 }
 
 bool Finder::guess(Net* net, const uint8_t* yuv, uint8_t* out) const {
-  if (opacity_ >= 1 || alpha_.empty()) return net->fill(yuv, w_, h_, shape_.data(), out);
+  if (opacity_ >= 1 || alpha_.empty()) {
+    if (!net->fill(yuv, w_, h_, shape_.data(), out)) return false;
+    if (texture_) regionfill::refill(yuv, w_, h_, shape_.data(), out, 1);
+    return true;
+  }
   std::vector<uint8_t> clear(yuv, yuv + size_t(w_) * h_ * 3);
   for (size_t i = 0; i < shape_.size(); i++) if (shape_[i]) for (int c = 0; c < 3; c++) clear[i * 3 + c] = toU8((float(yuv[i * 3 + c]) - alpha_[i] * colour_[c]) / (1 - alpha_[i]));
   return net->fill(clear.data(), w_, h_, band_.data(), out);

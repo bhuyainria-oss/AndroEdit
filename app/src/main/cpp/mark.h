@@ -36,16 +36,18 @@ class Finder {
   // Not zero where something has to be replaced: the exact shape, or else everything that was painted.
   const std::vector<uint8_t>& shape() const { return shape_; }
   bool exact() const { return exact_; }
+  bool texture() const { return texture_; }   // whether copied texture beats the network alone here
   float opacity() const { return opacity_; }  // 1 when nothing shines through
   // The best guess for one frame on its own.
   bool guess(Net* net, const uint8_t* yuv, uint8_t* out) const;
  private:
   void estimateOpacity(Net* net);
+  void compareMethods(Net* net);
   int w_, h_; float scale_;
   std::vector<uint8_t> paint_, shape_, band_;
   std::vector<float> alpha_;
   float colour_[3] = {0, 0, 0};
-  bool exact_ = false; float opacity_ = 1;
+  bool exact_ = false, texture_ = false; float opacity_ = 1;
   std::vector<std::vector<uint8_t>> frames_;
 };
 

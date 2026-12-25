@@ -57,4 +57,8 @@ class Engine {
 // Fills the kFill pixels of one RGBA image in place.
 void fillImage(uint8_t* rgba, int width, int height, int strideBytes, const uint8_t* mask);
 
+// Fills `hole` in one interleaved Y U V picture with texture copied from around it. With `from` >= 0, `out` already holds
+// a first version whose shapes are kept.
+void refill(const uint8_t* yuv, int width, int height, const uint8_t* hole, uint8_t* out, int from = -1);
+
 }  // namespace regionfill

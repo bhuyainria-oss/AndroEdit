@@ -306,12 +306,13 @@ void smoothFill(Image3& img, const std::vector<uint8_t>& hole) {
   for (auto& f : img.v) f = clampf(f, 0, 255);
 }
 
-// `hole` pixels are synthesised; `banned` pixels are never copied from.
-void synthesise(Image3& full, const std::vector<uint8_t>& hole, const std::vector<uint8_t>& banned) {
+// `hole` pixels are synthesised; `banned` pixels are never copied from. With `from` set, the hole already holds a first
+// version, and work starts at that scale: its shapes stay, and its texture is replaced by real texture from around it.
+void synthesise(Image3& full, const std::vector<uint8_t>& hole, const std::vector<uint8_t>& banned, int from = -1) {
   struct Level { Image3 img; std::vector<uint8_t> hole, banned; };
   std::vector<Level> pyr(1);
   pyr[0].img = full; pyr[0].hole = hole; pyr[0].banned = banned;
-  while (int(pyr.size()) < 7) {
+  while (int(pyr.size()) < (from >= 0 ? from + 1 : 7)) {
     const Level& s = pyr.back();
     if (std::min(s.img.w, s.img.h) < 40) break;
     Level d;
@@ -322,7 +323,7 @@ void synthesise(Image3& full, const std::vector<uint8_t>& hole, const std::vecto
       for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
         size_t q = size_t(2 * y + j) * s.img.w + 2 * x + i;
         nh += s.hole[q]; nb += s.banned[q];
-        if (!s.hole[q]) { for (int c = 0; c < 3; c++) acc[c] += s.img.v[q * 3 + c]; n++; }
+        if (!s.hole[q] || from >= 0) { for (int c = 0; c < 3; c++) acc[c] += s.img.v[q * 3 + c]; n++; }
       }
       size_t o = size_t(y) * d.img.w + x;
       for (int c = 0; c < 3; c++) d.img.v[o * 3 + c] = n ? acc[c] / n : 0;
@@ -337,7 +338,7 @@ void synthesise(Image3& full, const std::vector<uint8_t>& hole, const std::vecto
     Image3& img = lv.img;
     int w = img.w, h = img.h;
     size_t total = size_t(w) * h;
-    if (L == int(pyr.size()) - 1) smoothFill(img, lv.hole);
+    if (L == int(pyr.size()) - 1 && from < 0) smoothFill(img, lv.hole);
 
     std::vector<uint8_t> srcOk(total, 0), need(total, 0);
     std::vector<int> sources;
@@ -1018,6 +1019,16 @@ void fillImage(uint8_t* rgba, int width, int height, int stride, const uint8_t* 
     uint8_t* p = rgba + size_t(y) * stride + size_t(x) * 4;
     for (int c = 0; c < 3; c++) p[c] = toU8(img.v[i * 3 + c]);
   }
+}
+
+void refill(const uint8_t* yuv, int w, int h, const uint8_t* hole, uint8_t* out, int from) {
+  size_t n = size_t(w) * h;
+  Image3 img; img.reset(w, h);
+  std::vector<uint8_t> need(n), banned(n);
+  const uint8_t* start = from >= 0 ? out : yuv;
+  for (size_t i = 0; i < n; i++) { need[i] = hole[i] == kFill || hole[i] == 1; banned[i] = need[i] || hole[i] == kAvoid; for (int c = 0; c < 3; c++) img.v[i * 3 + c] = need[i] ? start[i * 3 + c] : yuv[i * 3 + c]; }
+  synthesise(img, need, banned, from);
+  for (size_t i = 0; i < n; i++) for (int c = 0; c < 3; c++) out[i * 3 + c] = need[i] ? toU8(img.v[i * 3 + c]) : yuv[i * 3 + c];
 }
 
 }  // namespace regionfill

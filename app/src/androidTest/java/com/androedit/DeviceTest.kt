@@ -203,7 +203,7 @@ class DeviceTest {
                     val psnr = 10 * log10(255.0 * 255 / (err / count))
                     println("AndroEdit: dancer fast=$fast %.1f dB, $left bright pixels left, $took ms for $n frames".format(psnr))
                     assertEquals(90, n)
-                    assertTrue("got $psnr dB", psnr > 22)
+                    assertTrue("got $psnr dB", psnr > 24)
                     assertTrue("$left pixels of the logo are left", left < count / 500)
                 }
             }
