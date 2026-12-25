@@ -316,7 +316,7 @@ private fun KeyButton(here: Boolean?, onClick: () -> Unit, modifier: Modifier) {
 }
 
 @Composable
-private fun Preview(model: EditorModel, modifier: Modifier) {
+internal fun Preview(model: EditorModel, modifier: Modifier) {
     BoxWithConstraints(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
         val aspect = model.project.aspect
         val wide = maxWidth / maxHeight > aspect

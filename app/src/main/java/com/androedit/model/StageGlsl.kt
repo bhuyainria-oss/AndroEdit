@@ -59,7 +59,7 @@ vec3 tex@(vec2 p) {
   float c = cos(uPose@.w);
   q = vec2(c * q.x - s * q.y, s * q.x + c * q.y) / uPose@.z / vec2(shape, 1.0) + 0.5;
   vec2 inside = step(vec2(-0.0005), q) * step(q, vec2(1.0005));
-  return texture2D(uTex@, clamp(q, 0.0, 1.0)).rgb * inside.x * inside.y%MASK%;
+  return mix(uBack, texture2D(uTex@, clamp(q, 0.0, 1.0)).rgb, inside.x * inside.y%MASK%);
 }
 vec3 held@(vec2 p) { return tex@(clamp(p, 0.0, 1.0)); }
 vec3 blur@(vec2 p, float radius) {
@@ -280,7 +280,7 @@ vec3 blur@(vec2 p, float radius) {
         val blends = transitions.filter { it.blends }
         val sides = if (blends.isEmpty()) listOf("A") else listOf("A", "B")
         return buildString {
-            append("precision highp float;\nuniform vec2 uSize;\nuniform float uTime, uTrans, uPhase, uSide, uQ;\n")
+            append("precision highp float;\nuniform vec2 uSize;\nuniform float uTime, uTrans, uPhase, uSide, uQ;\nuniform vec3 uBack;\n")
             if (tint) append("uniform mat4 uTint;\n")
             for (s in sides) {
                 append("uniform sampler2D uTex$s;\nuniform vec4 uPose$s;\nuniform float uFx$s, uAmt$s;\n")

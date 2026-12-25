@@ -219,6 +219,36 @@ class StudioTest {
         assertEquals(41, Sounds.list(context).size)
     }
 
+    /** Every template has a preview, with real pictures in it that change as it plays. */
+    @Test fun templatePreviewsMove() = runBlocking {
+        val there = context.assets.list("scenes")!!.map { it.removeSuffix(".webp") }.toSet()
+        assertEquals("sample pictures that are missing", emptySet<String>(), com.androedit.model.Samples.all - there)
+        val mine = Template.from(Project(clips = List(3) { MediaProbe.clip(context, asset("face.jpg")) }), "Mine")
+        val times = mutableListOf<Long>()
+        for (t in Template.builtIn + mine) {
+            val p = com.androedit.media.SampleFiles.project(context, t)
+            val a = p.aspect
+            val w = if (a > 1) 320 else 180
+            val reel = com.androedit.media.TemplateReel(context, p, w, (w / a).toInt() and 1.inv())
+            reel.open()
+            val looks = (1..6).map { i ->
+                val began = System.nanoTime()
+                val b = reel.draw(p.durationMs * i / 7)
+                times += (System.nanoTime() - began) / 1_000_000
+                IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }.map { it shr 8 and 255 }
+            }
+            reel.close()
+            for ((i, l) in looks.withIndex()) {
+                val mean = l.average()
+                val spread = kotlin.math.sqrt(l.sumOf { (it - mean) * (it - mean) } / l.size)
+                assertTrue("${t.id} is blank at step $i: mean $mean, spread $spread", spread > 6)
+            }
+            val change = looks.zipWithNext { x, y -> x.indices.sumOf { kotlin.math.abs(x[it] - y[it]).toDouble() } / x.size }
+            assertTrue("${t.id} stands still: $change", change.max() > 3)
+        }
+        say("previews drawn in ${times.average().toInt()} ms on average, ${times.max()} at most")
+    }
+
     @Test fun draftsSurviveDeletedOriginals() = runBlocking {
         val file = File(context.getExternalFilesDir(null), "original.mp4")
         File(video("o.mp4", 30) { _, _, _ -> red }.path!!).copyTo(file, overwrite = true)

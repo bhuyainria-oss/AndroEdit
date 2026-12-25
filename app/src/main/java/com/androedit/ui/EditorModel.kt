@@ -350,6 +350,11 @@ class EditorModel(private val app: Application, initial: Project, private val on
 
     fun pause() { player?.pause() }
 
+    /** Plays as soon as there is something to play. False while there is no picture to play on yet. */
+    fun start(): Boolean { player?.play() ?: return false; return true }
+    var muted = false
+        set(v) { field = v; player?.volume = if (v) 0f else 1f }
+
     fun seek(ms: Long) {
         positionMs = ms.coerceIn(0, max(0, project.durationMs - 1))
         if (seekJob?.isActive == true) return

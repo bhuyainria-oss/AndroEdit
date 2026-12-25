@@ -1,5 +1,7 @@
 package com.androedit.ui
 
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -182,15 +184,30 @@ private fun EditTab(app: AppModel, modifier: Modifier) {
     naming?.let { p -> NameDialog("Rename project", p.name, { naming = null }) { app.renameDraft(p, it) } }
 }
 
+private data class Shelf(val title: String, val about: String, val list: List<Template>, val height: androidx.compose.ui.unit.Dp)
+
 @Composable
 private fun TemplatesTab(app: AppModel, modifier: Modifier) {
     var dropping by remember { mutableStateOf<Template?>(null) }
+    val mine = app.templates.filter { it.mine }
+    val (tall, rest) = app.templates.filter { !it.mine }.partition { it.project.aspect < 0.7f }
+    val (wide, near) = rest.partition { it.project.aspect > 1.2f }
     Column(modifier.fillMaxWidth()) {
-        Text("Templates", Modifier.statusBarsPadding().padding(start = 20.dp, top = 14.dp, bottom = 10.dp), style = MaterialTheme.typography.headlineSmall)
-        LazyVerticalGrid(
-            GridCells.Fixed(2), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) { items(app.templates, key = { it.id }) { t -> TemplateCard(t, { app.open(Screen.UseTemplate(t)) }) { if (t.mine) dropping = t } } }
+        Text("Templates", Modifier.statusBarsPadding().padding(start = 20.dp, top = 14.dp, bottom = 4.dp), style = MaterialTheme.typography.headlineSmall)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
+            for ((title, about, list, height) in listOf(
+                Shelf("Your templates", "Hold one to delete it", mine, 220.dp), Shelf("Vertical", "9:16, for phone feeds", tall, 236.dp),
+                Shelf("Widescreen", "16:9 and film formats", wide, 132.dp), Shelf("Square and portrait", "1:1 and 4:5", near, 180.dp),
+            )) if (list.isNotEmpty()) {
+                Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                    Text(about, style = MaterialTheme.typography.labelMedium, color = Tone.muted)
+                }
+                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(list, key = { it.id }) { t -> TemplateCard(t, height, { app.open(Screen.UseTemplate(t)) }) { if (t.mine) dropping = t } }
+                }
+            }
+        }
     }
     dropping?.let { t ->
         ConfirmDialog("Delete ${t.name}?", "Videos you already made with this template stay as they are.", "Delete template", { dropping = null }) { app.deleteTemplate(t) }

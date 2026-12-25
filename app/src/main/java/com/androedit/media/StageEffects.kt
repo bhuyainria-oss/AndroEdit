@@ -91,6 +91,57 @@ private class QuadProgram(
 
 private fun GlProgram.put(name: String, vararg v: Float) = setFloatsUniformIfPresent(name, v)
 
+/** What there is to draw at one moment: the clip, and how far a transition has come. [side] is 1 on the way out and -1 on the way in. */
+internal class StageMoment(val clip: Int, val into: Long, val left: Long, val type: Transition, val phase: Float, val side: Float, private val joint: Int) {
+    /** The clip on the other side, when both are seen at once. */
+    val other: Int? get() = if (joint < 0 || !type.blends) null else if (side > 0) joint + 1 else joint
+    val isFirst get() = side < 0
+    val cut get() = joint
+}
+
+internal class StageClock(private val project: Project) {
+    private val starts = LongArray(project.clips.size).also { s ->
+        var t = 0L
+        project.clips.forEachIndexed { i, c -> s[i] = t; t += c.durationMs }
+    }
+
+    fun at(ms: Long): StageMoment {
+        val i = project.clipIndexAt(ms)
+        val clip = project.clips[i]
+        val into = ms - starts[i]
+        val left = clip.durationMs - into
+        val outHalf = project.transitionHalfMs(i)
+        val inHalf = if (i > 0) project.transitionHalfMs(i - 1) else 0
+        return if (outHalf > 0 && left <= outHalf) StageMoment(i, into, left, clip.transition, (1f - left.toFloat() / outHalf).coerceIn(0f, 1f), 1f, i)
+        else if (inHalf > 0 && into < inHalf) StageMoment(i, into, left, project.clips[i - 1].transition, (1f - into.toFloat() / inHalf).coerceIn(0f, 1f), -1f, i - 1)
+        else StageMoment(i, into, left, Transition.NONE, 0f, 0f, -1)
+    }
+}
+
+internal fun GlProgram.putMoment(m: StageMoment, timeUs: Long) {
+    put("uTime", (timeUs / 1_000_000.0 % 600.0).toFloat())
+    put("uTrans", m.type.ordinal.toFloat())
+    put("uPhase", m.phase * m.phase)
+    put("uSide", m.side)
+    if (m.other != null) {
+        // Half the way happens in each clip; the other one holds still meanwhile.
+        val q = if (m.side > 0) m.phase / 2 else 1 - m.phase / 2
+        put("uQ", q * q * (3 - 2 * q))
+    }
+}
+
+internal fun GlProgram.putPicture(name: String, project: Project, c: com.androedit.model.Clip, at: Long) {
+    val pose = c.poseAt(at)
+    put("uPose$name", pose.x, 1f - pose.y, max(0.02f, pose.size), Math.toRadians(pose.rotation.toDouble()).toFloat())
+    put("uFx$name", c.fx.ordinal.toFloat())
+    put("uAmt$name", c.fxStrength)
+    val (a, b) = StageGlsl.maskUniforms(c.mask)
+    put("uMaskP$name", *a)
+    put("uMaskQ$name", *b)
+    // What shows around a clip that was made smaller.
+    put("uBack", *when (project.backdrop) { Backdrop.WHITE -> floatArrayOf(1f, 1f, 1f); Backdrop.COLOUR -> rgb(project.backColor); else -> floatArrayOf(0f, 0f, 0f) })
+}
+
 /** Places a clip on the project canvas and fills whatever it leaves uncovered. */
 class CanvasFit(private val width: Int, private val height: Int, private val backdrop: Backdrop, private val colour: Long = 0) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
@@ -204,10 +255,7 @@ void main() {
 
 /** Effects, transitions, masks and covers, which all depend on the position in the whole timeline. */
 class TimelineFx(private val project: Project, private val stage: Stage = Stage(project), private val stills: ((Int, Int) -> JointStills)? = null) : GlEffect {
-    private val starts = LongArray(project.clips.size).also { s ->
-        var t = 0L
-        project.clips.forEachIndexed { i, c -> s[i] = t; t += c.durationMs }
-    }
+    private val clock = StageClock(project)
     private val covers = project.layers.filter { it.kind == LayerKind.COVER }
     private val masks = project.clips.any { it.mask.shape != MaskShape.NONE }
     private val joints = project.clips.dropLast(1).map { it.transition }.toSet()
@@ -225,59 +273,21 @@ class TimelineFx(private val project: Project, private val stage: Stage = Stage(
             Size(w, h)
         }, "uTexA", { pictures?.release(); blank?.release() }) { w, h, timeUs ->
             val ms = timeUs / 1000
-            val i = project.clipIndexAt(ms)
-            val clip = project.clips[i]
+            val m = clock.at(ms)
             // Read live, so dragging the picture shows without rebuilding the player.
             fun live(k: Int) = project.clips[k].let { c -> stage.project.clips.getOrNull(k)?.takeIf { it.id == c.id } ?: c }
             put("uSize", w.toFloat(), h.toFloat())
-            put("uTime", (timeUs / 1_000_000.0 % 600.0).toFloat())
-
-            var type = Transition.NONE
-            var phase = 0f
-            var side = 0f
-            var joint = -1
-            val into = ms - starts[i]
-            val left = clip.durationMs - into
-            val outHalf = project.transitionHalfMs(i)
-            val inHalf = if (i > 0) project.transitionHalfMs(i - 1) else 0
-            if (outHalf > 0 && left <= outHalf) {
-                type = clip.transition
-                phase = 1f - left.toFloat() / outHalf
-                side = 1f
-                joint = i
-            } else if (inHalf > 0 && into < inHalf) {
-                type = project.clips[i - 1].transition
-                phase = 1f - into.toFloat() / inHalf
-                side = -1f
-                joint = i - 1
-            }
-            phase = phase.coerceIn(0f, 1f)
-            put("uTrans", type.ordinal.toFloat())
-            put("uPhase", phase * phase)
-            put("uSide", side)
-            fun picture(name: String, k: Int, at: Long) {
-                val c = live(k)
-                val pose = c.poseAt(at)
-                put("uPose$name", pose.x, 1f - pose.y, max(0.02f, pose.size), Math.toRadians(pose.rotation.toDouble()).toFloat())
-                put("uFx$name", c.fx.ordinal.toFloat())
-                put("uAmt$name", c.fxStrength)
-                val (a, b) = StageGlsl.maskUniforms(c.mask)
-                put("uMaskP$name", *a)
-                put("uMaskQ$name", *b)
-            }
-            picture("A", i, into)
+            putMoment(m, timeUs)
+            putPicture("A", stage.project, live(m.clip), m.into)
             if (blends) {
+                val k = m.other
                 var other = 0
-                if (joint >= 0 && type.blends) {
-                    // Half the way happens in each clip; the other one holds still meanwhile.
-                    val q = if (side > 0) phase / 2 else 1 - phase / 2
-                    put("uQ", q * q * (3 - 2 * q))
-                    val k = if (side > 0) joint + 1 else joint
-                    other = pictures?.texture(joint, first = side < 0) ?: 0
-                    picture("B", k, if (side > 0) 0 else project.clips[k].durationMs - 1)
+                if (k != null) {
+                    other = pictures?.texture(m.cut, first = m.isFirst) ?: 0
+                    putPicture("B", stage.project, live(k), if (m.side > 0) 0 else project.clips[k].durationMs - 1)
                 } else {
-                    val soon = project.transitionHalfMs(i)
-                    if (soon > 0 && clip.transition.blends && left < soon + 1500) pictures?.prepare(i)
+                    val soon = project.transitionHalfMs(m.clip)
+                    if (soon > 0 && project.clips[m.clip].transition.blends && m.left < soon + 1500) pictures?.prepare(m.clip)
                 }
                 if (other == 0) other = (blank ?: GlTarget(2, 2).also { blank = it }).texture
                 setSamplerTexIdUniform("uTexB", other, 1)

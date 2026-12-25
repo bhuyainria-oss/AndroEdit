@@ -429,8 +429,15 @@ class PowerTest {
         ui.waitUntil(60_000) { ui.onAllNodes(hasContentDescription("Hold to see the original")).fetchSemanticsNodes().isNotEmpty() }
         shot("q33_photo_cleaned"); tap("Done"); shot("q34_photo_after")
         ui.runOnUiThread { app.back(); app.open(Screen.UseTemplate(app.templates.first())) }
-        shot("q40_template")
-        ui.runOnUiThread { app.back() }
+        Thread.sleep(500); shot("q40_template")
+        // It plays by itself, and stops and goes on with a tap.
+        fun moving(): Boolean { val x = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot(); Thread.sleep(700); val y = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot(); val i = x.copy(Bitmap.Config.ARGB_8888, false); val j = y.copy(Bitmap.Config.ARGB_8888, false); return (0 until 900).count { k -> val u = i.width * (3 + k % 30) / 36; val v = i.height * (15 + k / 30) / 90; i.getPixel(u, v) != j.getPixel(u, v) } > 60 }
+        val until = System.currentTimeMillis() + 30_000
+        while (!moving() && System.currentTimeMillis() < until) Thread.sleep(300)
+        assertTrue("the template should play by itself", moving())
+        shot("q41_template_playing"); tap("Turn the sound off"); tap("Turn the sound on"); tap("Template preview"); Thread.sleep(600); shot("q42_template_paused")
+        ui.runOnUiThread { app.back(); app.homeTab = com.androedit.ui.HomeTab.TEMPLATES }
+        Thread.sleep(2_500); shot("q43_templates")
     }
 
     /** Uses the trim screen the way a finger would, on its own and inside a project, and types times for everything that has them. */
