@@ -151,6 +151,7 @@ import com.androedit.media.Reverser
 import com.androedit.model.Layer
 import com.androedit.model.LayerKind
 import com.androedit.model.Project
+import com.androedit.model.onlyCuts
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -699,7 +700,11 @@ private fun ExportSheet(project: Project, side: Int, onSide: (Int) -> Unit, onCl
     var quality by remember { mutableStateOf(Quality.BALANCED) }
     var hevc by remember { mutableStateOf(false) }
     var fps by remember { mutableStateOf(0) }
-    val original by produceState<Exporter.Forecast?>(null, project) { value = runCatching { Exporter.forecast(context, project) }.getOrNull() }
+    val original by produceState<Exporter.Forecast?>(null, project) {
+        val began = System.currentTimeMillis()
+        try { value = Exporter.forecast(context, project) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("AndroEdit", "No forecast", e) }
+        android.util.Log.i("AndroEdit", "AndroEdit: forecast took ${System.currentTimeMillis() - began} ms")
+    }
     val same = side == 0
     ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Tone.bench) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -717,13 +722,15 @@ private fun ExportSheet(project: Project, side: Int, onSide: (Int) -> Unit, onCl
             val f = original
             if (same) {
                 val copied = f?.copied == true && fps == 0
+                // An edited project is always rebuilt. Only plain cuts need a look at the files first.
+                val waiting = f == null && fps == 0 && remember(project) { project.onlyCuts }
                 val rate = if (fps == 0) f?.fps else fps
                 Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(Tone.raised).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(if (copied) Icons.Rounded.Verified else Icons.Rounded.HighQuality, null, Modifier.size(24.dp), tint = if (copied) Tone.sound else Tone.pencil)
                     Column(Modifier.padding(start = 12.dp)) {
-                        Text(if (f == null) "Checking your videos" else if (copied) (if (f.plan!!.rebuiltMs * 2 < f.plan.lengthMs) "Original quality kept" else "Mostly rebuilt, at very high quality") else "Rebuilt at very high quality", style = MaterialTheme.typography.titleSmall)
+                        Text(if (waiting) "Checking your videos" else if (copied) (if (f!!.plan!!.rebuiltMs * 2 < f.plan!!.lengthMs) "Original quality kept" else "Mostly rebuilt, at very high quality") else "Rebuilt at very high quality", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            if (f == null) "One moment" else if (copied) f.plan!!.summary else if (f.losesHdr) "It has edits or different videos. HDR becomes standard colour." else "It has edits or different videos, so a new video is made.",
+                            if (waiting) "One moment" else if (copied) f!!.plan!!.summary else if (f?.losesHdr == true) "It has edits or different videos. HDR becomes standard colour." else "It has edits or different videos, so a new video is made.",
                             style = MaterialTheme.typography.bodyMedium, color = Tone.muted,
                         )
                     }
