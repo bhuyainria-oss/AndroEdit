@@ -41,6 +41,7 @@ class DenoiseProcessor(private val strength: Float) : BaseAudioProcessor() {
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
+        if (!inputBuffer.hasRemaining()) return  // the last sound may still be waiting to be collected
         val channels = handles.size
         val out = replaceOutputBuffer(inputBuffer.remaining() + FRAME * 2 * channels)
         while (inputBuffer.remaining() >= 2 * channels) {

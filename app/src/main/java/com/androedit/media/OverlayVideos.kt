@@ -156,7 +156,7 @@ internal class VideoTap(context: Context, uri: String, private val patienceMs: L
         frames.getTransformMatrix(matrix)
         target.use {
             copy.use()
-            copy.setSamplerTexIdUniform("uTex", external, 0)
+            copy.setSamplerTexIdUniform("uTex", external, 7)
             copy.setFloatsUniform("uTexMatrix", matrix)
             copy.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)

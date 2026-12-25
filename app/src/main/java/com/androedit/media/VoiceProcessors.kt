@@ -13,9 +13,23 @@ import java.nio.ByteBuffer
 /** The sound tools in the order that suits them: split the music, clean it, then change the voice. */
 fun soundChain(denoise: Float, vocals: Vocals, voice: VoiceFx): List<AudioProcessor> = buildList {
     if (vocals != Vocals.ALL) add(VocalProcessor(vocals == Vocals.ONLY))
-    if (denoise > 0f) { add(SonicAudioProcessor().apply { setOutputSampleRateHz(DenoiseProcessor.RATE) }); add(DenoiseProcessor(denoise)) }
-    if (voice.pitch != 1f) add(SonicAudioProcessor().apply { setPitch(voice.pitch) })
+    if (denoise > 0f) { add(Resampler { setOutputSampleRateHz(DenoiseProcessor.RATE) }); add(DenoiseProcessor(denoise)) }
+    if (voice.pitch != 1f) add(Resampler { setPitch(voice.pitch) })
     if (voice != VoiceFx.NONE && VoiceProcessor.changes(voice)) add(VoiceProcessor(voice))
+}
+
+/**
+ * Media3's own pitch and rate changer, told only once that the sound is over. Its chain of processors repeats that message,
+ * and each repeat makes the changer invent a little more sound, so some exports would never end.
+ */
+class Resampler private constructor(private val inner: SonicAudioProcessor) : AudioProcessor by inner {
+    constructor(set: SonicAudioProcessor.() -> Unit) : this(SonicAudioProcessor().apply(set))
+    private var told = false
+
+    override fun queueEndOfStream() { if (!told) { told = true; inner.queueEndOfStream() } }
+    override fun flush(streamMetadata: AudioProcessor.StreamMetadata) { told = false; inner.flush(streamMetadata) }
+    @Deprecated("Deprecated in Java") override fun flush() = flush(AudioProcessor.StreamMetadata.DEFAULT)
+    override fun reset() { told = false; inner.reset() }
 }
 
 private fun pcm(f: AudioProcessor.AudioFormat) = if (f.encoding == C.ENCODING_PCM_16BIT) f else throw AudioProcessor.UnhandledAudioFormatException(f)
@@ -29,6 +43,7 @@ class VoiceProcessor(private val fx: VoiceFx) : BaseAudioProcessor() {
     override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) { channels = List(inputAudioFormat.channelCount) { VoiceDsp(fx, inputAudioFormat.sampleRate, it) } }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
+        if (!inputBuffer.hasRemaining()) return  // the last sound may still be waiting to be collected
         val out = replaceOutputBuffer(inputBuffer.remaining())
         while (inputBuffer.remaining() >= 2 * channels.size) for (c in channels) out.put(c.run(inputBuffer.getShort() / 32768f))
         out.flip()
@@ -59,6 +74,7 @@ class VocalProcessor(private val keepVoice: Boolean) : BaseAudioProcessor() {
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
+        if (!inputBuffer.hasRemaining()) return  // the last sound may still be waiting to be collected
         val out = replaceOutputBuffer(inputBuffer.remaining() + VocalSplit.HOP * 4)
         while (inputBuffer.remaining() >= 4) { val l = inputBuffer.getShort() / 32768f; taken++; feed(l, inputBuffer.getShort() / 32768f, out, Long.MAX_VALUE) }
         out.flip()
