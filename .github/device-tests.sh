@@ -22,7 +22,7 @@ summary=""
 : > logcat.txt
 [[ "$MESSAGE" == *"[only "* ]] && REPEAT="1 2 3" || REPEAT=1
 for again in $REPEAT; do for full in StudioTest#{editorTools,overlayFollowsItsKeyframes,greenScreenDisappears,peopleAreCutOut,curvesFreezesAndZooms,sixtyFramesStaySixty,noiseIsReduced,captionsAreWritten,templatesRender,templatePreviewsMove,draftsSurviveDeletedOriginals} \
-  PowerTest#{everyPanelOpens,newColoursMasksAndCuts,coloursFollowLive,shortThingsCanBeDragged,shakeIsTakenOut,slowMotionGetsNewFrames,somethingIsFollowed,toolScreensOpen,photoTools,photoScreens,trimAndDuration,voicesSingingAndBeats,textIsReadAloud,fontsTilesAndBackups} \
+  PowerTest#{everyPanelOpens,newColoursMasksAndCuts,coloursFollowLive,shortThingsCanBeDragged,filmstripsMatch,shakeIsTakenOut,slowMotionGetsNewFrames,somethingIsFollowed,toolScreensOpen,photoTools,photoScreens,trimAndDuration,voicesSingingAndBeats,textIsReadAloud,fontsTilesAndBackups} \
   DeviceTest#{soundIsMixedAndKept,facesAreFound,screens,wholeJourney,quickToolsWork,removesALogoFromAMovingShot,removesALogoFromADancer,movingMarksAndDarkStarts,cutsAreCopiedWithoutLoss,exportsAFullProject}; do
   t=${full#*#}
   [[ "$MESSAGE" == *"[only "* && "$MESSAGE" != *"[only $t]"* ]] && continue

@@ -62,6 +62,8 @@ class SpeedTest {
     private fun drag(name: String) {
         ui.waitForIdle()
         Thread.sleep(2_500)
+        runCatching { ui.onAllNodes(hasContentDescription("Strength")).onFirst().performScrollTo() }
+        ui.waitForIdle()
         val r = ui.onAllNodes(hasContentDescription("Strength")).onFirst().fetchSemanticsNode().boundsInWindow
         val y = r.center.y.toInt()
         val seen = mutableListOf<Pair<Long, IntArray>>()

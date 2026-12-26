@@ -506,6 +506,42 @@ class PowerTest {
         assertTrue(change(base, Retouch.reshape(base, grid)) > 0.05)
     }
 
+    /** The quick filmstrip shows the same pictures as Android's own thumbnails, whichever way up the video was filmed. */
+    @Test fun filmstripsMatch() = runBlocking {
+        for (turn in listOf(0, 90, 270)) {
+            val out = File(context.cacheDir, "film$turn.mp4")
+            val f = ByteBuffer.allocateDirect(w * h * 3 / 2)
+            FrameWriter(context, out, w, h, turn, 6_000_000, 30f, null, null).use { writer ->
+                for (t in 0 until 180) {
+                    f.clear()
+                    for (y in 0 until h) for (x in 0 until w) f.put((40 + x * 120 / w + (t / 30) * 14).toByte())
+                    for (y in 0 until h / 2) for (x in 0 until w / 2) f.put((90 + y * 70 / (h / 2)).toByte())
+                    for (y in 0 until h / 2) for (x in 0 until w / 2) f.put((170 - x * 60 / (w / 2)).toByte())
+                    writer.write(f, t * 1_000_000L / 30)
+                }
+                writer.finish()
+            }
+            val uri = Uri.fromFile(out).toString()
+            var apart = 0.0
+            for (ms in listOf(0L, 1_000L, 2_400L, 4_900L)) {
+                val quick = com.androedit.media.FilmFrames.get(context, uri, ms) ?: throw AssertionError("no quick picture at $ms, turned $turn")
+                val r = android.media.MediaMetadataRetriever().apply { setDataSource(context, Uri.parse(uri)) }
+                val slow = r.getScaledFrameAtTime(ms * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 240, 240)!!.copy(Bitmap.Config.ARGB_8888, false)
+                r.release()
+                assertEquals("shape, turned $turn", slow.width > slow.height, quick.width > quick.height)
+                var sum = 0.0
+                for (i in 1..9) for (j in 1..9) {
+                    val a = quick.getPixel(quick.width * i / 10, quick.height * j / 10)
+                    val b = slow.getPixel(slow.width * i / 10, slow.height * j / 10)
+                    sum += listOf(16, 8, 0).sumOf { kotlin.math.abs((a shr it and 255) - (b shr it and 255)) } / 3.0
+                }
+                apart = maxOf(apart, sum / 81)
+            }
+            say("filmstrip turned $turn: at most %.1f of 255 apart from Android's".format(apart))
+            assertTrue("turned $turn, the quick picture is $apart apart", apart < 7)
+        }
+    }
+
     /** The shortest sounds are shorter than the shortest length anything can be dragged to. */
     @Test fun shortThingsCanBeDragged() {
         val clip = runBlocking { MediaProbe.clip(context, asset("face.jpg")) }

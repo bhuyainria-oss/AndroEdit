@@ -6,6 +6,11 @@ import android.graphics.Bitmap
 internal object NativePhoto {
     init { System.loadLibrary("photo") }
 
+    /** A small, upright-as-stored picture of a decoded frame. The planes are as the decoder laid them out. */
+    external fun small(
+        y: java.nio.ByteBuffer, yRow: Int, yStep: Int, u: java.nio.ByteBuffer, v: java.nio.ByteBuffer, uvRow: Int, uvStep: Int,
+        left: Int, top: Int, w: Int, h: Int, out: Bitmap, hd: Boolean, full: Boolean,
+    )
     external fun colours(b: Bitmap, table: FloatArray, n: Int, sharpen: Float, vignette: Float)
     external fun detail(b: Bitmap, clarity: Float, texture: Float, dehaze: Float, hdr: Float, smooth: Float)
     external fun finish(b: Bitmap, glow: Float, halation: Float, grain: Float, size: Float)

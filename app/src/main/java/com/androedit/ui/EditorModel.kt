@@ -55,7 +55,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
@@ -240,6 +243,7 @@ class EditorModel(private val app: Application, initial: Project, private val on
         if (player == null) {
             player = CompositionPlayer.Builder(app).build().also { p ->
                 val l = object : Player.Listener {
+                    override fun onRenderedFirstFrame() { landed.value++; unheard = 0 }
                     override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying; if (isPlaying) tick() }
                     override fun onPlaybackStateChanged(state: Int) {
                         if (state == Player.STATE_ENDED) { p.pause(); positionMs = max(0, project.durationMs - 1) }
@@ -352,6 +356,8 @@ class EditorModel(private val app: Application, initial: Project, private val on
     fun toggle() {
         val p = player ?: return
         if (p.playWhenReady && p.playbackState != Player.STATE_ENDED) p.pause() else {
+            // A seek still waiting its turn goes first, so that playing starts where the finger let go.
+            if (seekJob?.isActive == true) { seekJob?.cancel(); if (lastSeek != positionMs) { lastSeek = positionMs; p.seekTo(positionMs) } }
             if (positionMs >= project.durationMs - 60) { p.seekTo(0); positionMs = 0 }
             if (p.playbackState == Player.STATE_IDLE) { built = null; rebuild(now = true) }
             p.play()
@@ -371,7 +377,8 @@ class EditorModel(private val app: Application, initial: Project, private val on
     fun seek(ms: Long) {
         positionMs = ms.coerceIn(0, max(0, project.durationMs - 1))
         if (seekJob?.isActive == true) return
-        // While a finger drags the timeline, seeks are spaced out so the decoder can keep up.
+        // While a finger drags, the next picture is asked for once the last one is on the screen. Asking sooner would throw away the one on its way,
+        // and nothing would change until the finger stopped.
         seekJob = scope.launch {
             var sent = -1L
             while (sent != positionMs || stale) {
@@ -380,12 +387,19 @@ class EditorModel(private val app: Application, initial: Project, private val on
                 // The player ignores a seek to where it already is, so a repeat lands one millisecond away.
                 val to = if (sent != lastSeek) sent else if (sent > 0) sent - 1 else 1
                 lastSeek = to
+                val before = landed.value
                 player?.seekTo(to)
-                delay(70)
+                // Some pictures arrive without being announced, so the wait is short once that has happened twice.
+                val told = withTimeoutOrNull(if (unheard >= 2) 70 else 450) { landed.first { it != before } }
+                unheard = if (told == null) unheard + 1 else 0
+                delay(8)
+                if (playing) break
             }
         }
     }
     private var stale = false
+    private val landed = MutableStateFlow(0)
+    private var unheard = 0
     private var lastSeek = -1L
 
     // ---- Edits ----------------------------------------------------------------------------

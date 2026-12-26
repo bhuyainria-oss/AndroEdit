@@ -1,6 +1,7 @@
 #include <android/bitmap.h>
 #include <jni.h>
 
+#include <algorithm>
 #include <vector>
 
 #include "photo.h"
@@ -55,4 +56,38 @@ NATIVE(void, feather)(JNIEnv* env, jobject, jbyteArray mask, jint w, jint h, jfl
 NATIVE(void, warp)(JNIEnv* env, jobject, jobject out, jobject in, jfloatArray grid, jint gw, jint gh) {
   Locked o(env, out), i(env, in); if (!o || !i || o.p.w != i.p.w || o.p.h != i.p.h || env->GetArrayLength(grid) < gw * gh * 2) return;
   Floats g(env, grid); photo::warp(o.p, i.p, g.v, gw, gh);
+}
+
+// Averages a handful of samples for each small pixel, which looks as good as averaging all of them and touches far less memory.
+NATIVE(void, small)(JNIEnv* env, jobject, jobject yb, jint yRow, jint yStep, jobject ub, jobject vb, jint uvRow, jint uvStep, jint left, jint top, jint w, jint h, jobject b, jboolean hd, jboolean full) {
+  Locked l(env, b); if (!l || w < 2 || h < 2) return;
+  const auto* Y = static_cast<const uint8_t*>(env->GetDirectBufferAddress(yb));
+  const auto* U = static_cast<const uint8_t*>(env->GetDirectBufferAddress(ub));
+  const auto* V = static_cast<const uint8_t*>(env->GetDirectBufferAddress(vb));
+  if (!Y || !U || !V) return;
+  const jlong yMax = env->GetDirectBufferCapacity(yb), uMax = env->GetDirectBufferCapacity(ub), vMax = env->GetDirectBufferCapacity(vb);
+  // Nothing outside the buffers is read, whatever sizes the decoder claims.
+  if (jlong(top + h - 1) * yRow + jlong(left + w - 1) * yStep >= yMax) return;
+  const int cw = (left + w - 1) / 2, ch = (top + h - 1) / 2;
+  const float kr = hd ? 1.5748f : 1.402f, kb = hd ? 1.8556f : 1.772f, kgu = hd ? 0.1873f : 0.3441f, kgv = hd ? 0.4681f : 0.7141f;
+  const float ys = full ? 1.f : 255.f / 219.f, cs = full ? 1.f : 255.f / 224.f, y0 = full ? 0.f : 16.f;
+  auto put = [](float v) { return uint8_t(v <= 0 ? 0 : v >= 255 ? 255 : v + 0.5f); };
+  for (int oy = 0; oy < l.p.h; oy++) {
+    uint8_t* o = l.p.px + size_t(oy) * l.p.stride;
+    for (int ox = 0; ox < l.p.w; ox++, o += 4) {
+      int sum = 0;
+      for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+        const int sx = left + int((ox * 4 + i + 0.5f) * w / (l.p.w * 4)), sy = top + int((oy * 4 + j + 0.5f) * h / (l.p.h * 4));
+        sum += Y[size_t(sy) * yRow + size_t(sx) * yStep];
+      }
+      int su = 0, sv = 0;
+      for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
+        const int sx = std::min(cw, (left + int((ox * 2 + i + 0.5f) * w / (l.p.w * 2))) / 2), sy = std::min(ch, (top + int((oy * 2 + j + 0.5f) * h / (l.p.h * 2))) / 2);
+        const jlong at = jlong(sy) * uvRow + jlong(sx) * uvStep;
+        su += at < uMax ? U[at] : 128; sv += at < vMax ? V[at] : 128;
+      }
+      const float y = (sum / 16.f - y0) * ys, u = (su / 4.f - 128) * cs, v = (sv / 4.f - 128) * cs;
+      o[0] = put(y + kr * v); o[1] = put(y - kgu * u - kgv * v); o[2] = put(y + kb * u); o[3] = 255;
+    }
+  }
 }
