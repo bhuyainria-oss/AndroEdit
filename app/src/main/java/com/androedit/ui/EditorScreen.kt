@@ -171,6 +171,7 @@ fun EditorScreen(app: AppModel, screen: Screen.Editor) {
     var side by rememberSaveable { mutableStateOf(0) }
 
     DisposableEffect(model) { onDispose { model.release() } }
+    OnLeave { model.leave() }
     LaunchedEffect(model) {
         if (screen.panel != null) {
             model.pick = Pick.OfClip(model.project.clips.first().id)

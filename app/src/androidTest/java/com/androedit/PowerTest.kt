@@ -16,6 +16,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
@@ -359,10 +362,19 @@ class PowerTest {
         }
     }
 
+    /** Long rows only hold what can be seen, so what is further along has to be scrolled to first. */
+    private fun reveal(text: String) {
+        val wanted = hasText(text) or hasContentDescription(text)
+        if (ui.onAllNodes(wanted).fetchSemanticsNodes().isNotEmpty()) return
+        val rows = ui.onAllNodes(hasScrollToNodeAction())
+        for (i in rows.fetchSemanticsNodes().indices) if (runCatching { rows[i].performScrollToNode(wanted) }.isSuccess) return
+    }
+
     private fun tap(text: String) {
         step = text
         since = System.currentTimeMillis()
         ui.waitForIdle()
+        reveal(text)
         val byText = ui.onAllNodesWithText(text)
         val node = (if (byText.fetchSemanticsNodes().isNotEmpty()) byText else ui.onAllNodes(hasContentDescription(text))).onFirst()
         runCatching { node.performScrollTo() }
@@ -492,6 +504,31 @@ class PowerTest {
         val grid = FloatArray(Retouch.GRID * Retouch.GRID * 2)
         Retouch.push(grid, android.graphics.PointF(0.5f, 0.5f), android.graphics.PointF(0.05f, 0f), 0.15f, base.width, base.height)
         assertTrue(change(base, Retouch.reshape(base, grid)) > 0.05)
+    }
+
+    /** A colour changed after the preview was put together shows in it, exactly as it will be saved. */
+    @Test fun coloursFollowLive() = runBlocking {
+        val clip = MediaProbe.clip(context, video("live.mp4", 30) { x, _, _ -> if (x < w / 2) red else blue }).copy(look = "vivid")
+        val p = Project(clips = listOf(clip))
+        val changes = mapOf(
+            "filter" to clip.copy(look = "mono"), "slider" to clip.copy(look = "vivid", adjust = com.androedit.model.Adjust(exposure = 0.3f, warmth = 0.4f, vignette = 0.5f)),
+            "nothing" to clip,
+        )
+        for ((name, changed) in changes) {
+            val stage = com.androedit.media.Stage(p)
+            val composition = com.androedit.media.Compositor.build(context, p, 640, 360, forPreview = true, stage = stage)
+            stage.project = p.copy(clips = listOf(changed))
+            val out = File(context.cacheDir, "live_$name.mp4")
+            Exporter.run(context, composition, out, 6_000_000, onProgress = {})
+            val saved = export(stage.project)
+            for (x in listOf(0.25f, 0.75f)) {
+                val a = at(Uri.fromFile(out), 500, x)
+                val b = at(saved, 500, x)
+                val apart = listOf(16, 8, 0).maxOf { kotlin.math.abs((a shr it and 255) - (b shr it and 255)) }
+                say("live $name at $x: preview %06x, saved %06x".format(a and 0xFFFFFF, b and 0xFFFFFF))
+                assertTrue("$name: preview and saved are $apart apart", apart <= 10)
+            }
+        }
     }
 
     /** Opens every tool of the photo editor and uses it once. */

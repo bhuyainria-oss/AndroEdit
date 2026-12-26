@@ -53,6 +53,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,6 +77,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
@@ -263,6 +266,7 @@ fun rememberPlayback(uri: Uri): Playback {
         })
         onDispose { p.player.release() }
     }
+    OnLeave { p.player.pause() }
     LaunchedEffect(p, p.playing) { while (p.playing) { p.position = p.player.currentPosition; delay(33) } }
     return p
 }
@@ -291,3 +295,18 @@ fun VideoBox(uri: Uri, modifier: Modifier = Modifier) {
         }
     }
 }
+
+/**
+ * Works on [value] whenever it changes. Work that has begun is finished and shown, and then the newest value is taken, so the picture
+ * follows a finger on a slider instead of waiting for it to stop.
+ */
+@Composable
+fun <T> Follow(value: T, work: suspend (T) -> Unit) {
+    val now by rememberUpdatedState(value)
+    val run by rememberUpdatedState(work)
+    LaunchedEffect(Unit) { snapshotFlow { now }.collect { run(it) } }
+}
+
+/** Sound and video stop when the app is left, and don't go on behind another one. */
+@Composable
+fun OnLeave(stop: () -> Unit) = LifecycleEventEffect(Lifecycle.Event.ON_STOP) { stop() }

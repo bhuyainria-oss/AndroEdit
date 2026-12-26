@@ -200,8 +200,23 @@ void main() {
     }
 }
 
+/** Follows the colours of one clip while it is being edited. */
+class LiveGrade(private val context: Context, start: com.androedit.model.Clip, private val stage: Stage) {
+    var shown = start
+        private set
+
+    /** The new colours, if they are no longer the ones on show. */
+    fun changed(): Grade? {
+        val c = stage.project.clips.find { it.id == shown.id } ?: return null
+        val same = c.look == shown.look && c.lookStrength == shown.lookStrength && c.lut == shown.lut && c.curves == shown.curves && c.bands == shown.bands && c.adjust == shown.adjust
+        if (same) return null
+        shown = c
+        return Grades.of(context, c)
+    }
+}
+
 /** Colour, sharpness and vignette of one clip. The colours are worked out once, as a table, and looked up from there. */
-class GradeFx(private val grade: Grade, private val sharpness: Float, private val vignette: Float) : GlEffect {
+class GradeFx(private val grade: Grade, private val sharpness: Float, private val vignette: Float, private val live: LiveGrade? = null) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
         val n = Grade.SIZE
         val id = IntArray(1)
@@ -216,10 +231,18 @@ class GradeFx(private val grade: Grade, private val sharpness: Float, private va
         GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, n * n, n, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, bytes)
         GlUtil.checkGlError()
         return QuadProgram(useHdr, FRAGMENT, { w, h -> Size(w, h) }, onRelease = { GlUtil.deleteTexture(id[0]) }) { w, h, _ ->
+            live?.changed()?.let { g ->
+                bytes.clear()
+                bytes.put(g.tiles(n)).rewind()
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, id[0])
+                GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, n * n, n, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, bytes)
+            }
+            val a = live?.shown?.adjust
             setSamplerTexIdUniform("uTable", id[0], 1)
             put("uStep", 1f / w, 1f / h)
-            put("uSharp", sharpness * 1.6f)
-            put("uDark", vignette)
+            put("uSharp", (a?.sharpness ?: sharpness).coerceAtLeast(0f) * 1.6f)
+            put("uDark", (a?.vignette ?: vignette).coerceAtLeast(0f))
             put("uShape", w.toFloat() / h)
         }
     }

@@ -269,6 +269,9 @@ data class Clip(
     val steadied: Boolean = false,
     val smooth: Boolean = false,
 ) {
+    /** Whether its colours were changed in any way. */
+    val graded get() = look != Looks.ORIGINAL || adjust != Adjust() || !curves.isFlat || lut.isNotEmpty() || bands.any { it != Band() }
+
     val sourceSpanMs get() = endMs - startMs
     @Transient private var timeCache: TimeMap? = null
     val time: TimeMap get() = timeCache ?: TimeMap(sourceSpanMs, if (isImage) 1f else speed, if (isImage) emptyList() else curve).also { timeCache = it }

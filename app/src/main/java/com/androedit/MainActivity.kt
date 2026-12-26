@@ -11,6 +11,7 @@ import androidx.activity.viewModels
 import androidx.core.content.IntentCompat
 import com.androedit.ui.AndroEditApp
 import com.androedit.ui.AppModel
+import com.androedit.ui.Screen
 
 class MainActivity : ComponentActivity() {
     private val app: AppModel by viewModels()
@@ -29,6 +30,8 @@ class MainActivity : ComponentActivity() {
 
     private fun receive(intent: Intent) {
         if (intent.action != Intent.ACTION_SEND) return
-        IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { app.newProject(listOf(it)) }
+        IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let {
+            if (intent.type?.startsWith("image/") == true) app.open(Screen.Photo(it)) else app.newProject(listOf(it))
+        }
     }
 }

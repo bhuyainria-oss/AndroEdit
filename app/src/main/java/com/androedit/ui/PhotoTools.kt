@@ -177,10 +177,9 @@ fun ColumnScope.PortraitPhoto(app: AppModel, base: Bitmap, onClose: () -> Unit, 
         small = s
         faces = withContext(Dispatchers.Default) { runCatching { Retouch.faces(base) }.getOrElse { android.util.Log.e("AndroEdit", "Faces", it); emptyList() } }
     }
-    LaunchedEffect(faces, p) {
-        val f = faces ?: return@LaunchedEffect
-        val s = small ?: return@LaunchedEffect
-        if (f.isNotEmpty()) shown = withContext(Dispatchers.Default) { Retouch.portrait(s, f, p) }
+    Follow(faces to p) { (found, want) ->
+        val s = small
+        if (s != null && !found.isNullOrEmpty()) shown = withContext(Dispatchers.Default) { Retouch.portrait(s, found, want) }
     }
     StudioBar("Portrait", onClose)
     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -261,7 +260,7 @@ fun ColumnScope.ReshapePhoto(app: AppModel, base: Bitmap, onClose: () -> Unit, o
     var finger by remember { mutableStateOf<Offset?>(null) }
     var peek by remember { mutableStateOf(false) }
     // Newer positions replace older ones that haven't been drawn yet.
-    LaunchedEffect(grid) { shown = withContext(Dispatchers.Default) { Retouch.reshape(small, grid) } }
+    Follow(grid) { g -> shown = withContext(Dispatchers.Default) { Retouch.reshape(small, g) } }
     StudioBar("Reshape", onClose) { IconButton({ grid = undo.removeAt(undo.lastIndex) }, enabled = undo.isNotEmpty()) { Icon(Icons.Rounded.Undo, "Undo") } }
     Box(Modifier.weight(1f).fillMaxWidth()) {
         Canvas(

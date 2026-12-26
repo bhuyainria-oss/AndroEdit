@@ -131,6 +131,9 @@ fun PhotoScreen(app: AppModel, screen: Screen.Photo) {
     val painter = remember { LayerPainter(context).apply { blends = true; side = 2400 } }
     val engine = remember { PhotoEngine(context) }
     var edit by remember { mutableStateOf<PhotoEdit?>(null) }
+    var first by remember { mutableStateOf<Bitmap?>(null) }
+    var saved by remember { mutableStateOf<PhotoEdit?>(null) }
+    var leaving by remember { mutableStateOf(false) }
     val undo = remember { mutableStateListOf<PhotoEdit>() }
     val redo = remember { mutableStateListOf<PhotoEdit>() }
     var tool by remember { mutableStateOf<PhotoTool?>(null) }
@@ -141,13 +144,15 @@ fun PhotoScreen(app: AppModel, screen: Screen.Photo) {
 
     fun change(key: String? = null, f: (PhotoEdit) -> PhotoEdit) {
         val e = edit ?: return
-        if (key == null || key != lastKey) {
+        // A slider moved for one sticker and then for another is two steps.
+        val step = key?.let { "$it $tool $picked" }
+        if (step == null || step != lastKey) {
             undo += e
             redo.clear()
             // Every retouched version is a whole photo in memory, so only the latest few are kept.
             while (undo.size > 40 || undo.map { System.identityHashCode(it.base) }.distinct().size > 4) undo.removeAt(0)
         }
-        lastKey = key
+        lastKey = step
         edit = f(e)
     }
     fun recipe(key: String? = null, f: (Recipe) -> Recipe) = change(key) { it.copy(recipe = f(it.recipe)) }
@@ -156,16 +161,22 @@ fun PhotoScreen(app: AppModel, screen: Screen.Photo) {
 
     LaunchedEffect(screen.uri) {
         val b = withContext(Dispatchers.IO) { runCatching { MediaProbe.loadBitmap(context, screen.uri, PHOTO_SIDE) }.getOrNull() }
-        if (b == null) { app.message = "Android couldn't open that photo."; app.back() } else edit = PhotoEdit(if (b.config == Bitmap.Config.ARGB_8888 && b.isMutable) b else b.copy(Bitmap.Config.ARGB_8888, true))
+        if (b == null) { app.message = "Android couldn't open that photo."; app.back() } else {
+            first = if (b.config == Bitmap.Config.ARGB_8888 && b.isMutable) b else b.copy(Bitmap.Config.ARGB_8888, true)
+            edit = PhotoEdit(first!!)
+            saved = edit
+        }
     }
-    BackHandler { when { tool != null -> tool = null; picked != null -> picked = null; else -> app.back() } }
+    fun leave() { if (edit == null || edit == saved) app.back() else leaving = true }
+    BackHandler { when { tool != null -> tool = null; picked != null -> picked = null; else -> leave() } }
+    if (leaving) ConfirmDialog("Leave without saving?", "Your changes to this photo would be lost.", "Leave", { leaving = false }) { app.back() }
 
     val e = edit
     // While a blur is being placed, the picture is shown without its border, so that places match.
     val wanted = e?.copy(layers = emptyList(), scribbles = emptyList())?.let { if (tool == PhotoTool.BLUR) it.copy(recipe = it.recipe.copy(surround = Surround())) else it }
     var shown by remember { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(wanted) {
-        try { if (wanted != null) shown = engine.preview(wanted) } catch (x: kotlinx.coroutines.CancellationException) { throw x } catch (x: Exception) {
+    Follow(wanted) { w ->
+        try { if (w != null) shown = engine.preview(w) } catch (x: kotlinx.coroutines.CancellationException) { throw x } catch (x: Exception) {
             android.util.Log.e("AndroEdit", "Photo preview failed", x)
             app.message = "That couldn't be applied to this photo."
         }
@@ -211,17 +222,17 @@ fun PhotoScreen(app: AppModel, screen: Screen.Photo) {
             PhotoTool.DRAW -> { DrawPhoto(shown, e, painter, engine, { tool = null }) { s -> change { it.copy(scribbles = s) }; tool = null }; return@Column }
             else -> Unit
         }
-        StudioBar("Edit photo", { app.back() }) {
+        StudioBar("Edit photo", ::leave) {
             IconButton({ edit?.let { redo += it }; edit = undo.removeAt(undo.lastIndex); lastKey = null }, enabled = undo.isNotEmpty()) { Icon(Icons.Rounded.Undo, "Undo") }
             IconButton({ edit?.let { undo += it }; edit = redo.removeAt(redo.lastIndex); lastKey = null }, enabled = redo.isNotEmpty()) { Icon(Icons.Rounded.Redo, "Redo") }
             MainButton("Save", Modifier.padding(end = 8.dp).height(40.dp)) {
                 val now = edit ?: return@MainButton
                 val kind = if (now.background.kind == Behind.NOTHING && file == PhotoFile.JPEG) PhotoFile.PNG else file
-                app.start("Saving the photo") { Finished(QuickTools.saveBitmap(context, engine.full(now, painter), "Photo", kind), Gallery.Kind.IMAGE) }
+                app.start("Saving the photo") { val done = Finished(QuickTools.saveBitmap(context, engine.full(now, painter), "Photo", kind), Gallery.Kind.IMAGE); saved = now; done }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            val start = undo.firstOrNull()?.base ?: e.base
+            val start = first ?: e.base
             PhotoStage(
                 if (original) start else shown, if (original) PhotoEdit(start) else if (tool == PhotoTool.BLUR) e.copy(layers = emptyList(), scribbles = emptyList()) else e, painter, engine, ready, if (original) null else picked, tool == PhotoTool.BLUR, Modifier.fillMaxSize(),
                 { picked = it; if (it == null) { if (tool == PhotoTool.TEXT || tool == PhotoTool.LAYER) tool = null } }, { f -> layer("place", f) }, { f -> change("focus") { it.copy(focus = f(it.focus)) } },
@@ -303,7 +314,7 @@ fun PhotoScreen(app: AppModel, screen: Screen.Photo) {
                             Choice("Copy this look", false) { PhotoEngine.copied = r; app.message = "Copied. Open another photo and paste it." }
                             if (PhotoEngine.copied != null) Choice("Paste the look", false) { PhotoEngine.copied?.let { c -> recipe { c } } }
                             Choice("Use on more photos", false) { many() }
-                            Choice("Start again", false) { change { PhotoEdit(undo.firstOrNull()?.base ?: it.base) }; picked = null }
+                            Choice("Start again", false) { change { PhotoEdit(first ?: it.base) }; picked = null }
                         }
                         Label("Save as")
                         Segments(PhotoFile.entries.map { it.label }, file.ordinal, Modifier.fillMaxWidth()) { file = PhotoFile.entries[it] }

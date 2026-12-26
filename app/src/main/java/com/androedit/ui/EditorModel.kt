@@ -277,13 +277,16 @@ class EditorModel(private val app: Application, initial: Project, private val on
     }
 
     /** What the player has to be rebuilt for. Everything else is either drawn by the editor or read live by the effects. */
-    private fun structure(p: Project): Any = p.copy(
+    private fun structure(p: Project): Any {
+        // Pictures for a transition are made ahead, with the colours in them, so there the colours can't change by themselves.
+        val fixed = p.clips.dropLast(1).any { it.transition.blends }
+        return p.copy(
         name = "", updatedAt = 0,
         clips = p.clips.map {
             it.copy(
                 before = null, fxStrength = 0f, mask = if (it.mask.shape == MaskShape.NONE) Mask() else Mask(MaskShape.RECT),
                 poses = emptyList(), place = if (it.poses.isEmpty() && it.place == null) null else Pose(0),
-            )
+            ).let { c -> if (fixed || !c.graded) c else c.copy(look = "any", lookStrength = 1f, lut = "", curves = Curves(), bands = emptyList(), adjust = Adjust()) }
         },
         layers = p.layers.mapNotNull {
             when (it.kind) {
@@ -294,12 +297,13 @@ class EditorModel(private val app: Application, initial: Project, private val on
             }
         },
         sounds = p.sounds.map { it.copy(name = "", beats = emptyList()) },
-    ) to missing
+        ) to missing
+    }
 
     private fun rebuild(now: Boolean = false) {
         val target = project
         val state = structure(target)
-        fun live(p: Project) = p.layers.filter { it.kind == LayerKind.VIDEO || it.kind == LayerKind.COVER || it.kind == LayerKind.FX } to p.clips.map { listOf(it.poses, it.place, it.mask, it.fxStrength) }
+        fun live(p: Project) = p.layers.filter { it.kind == LayerKind.VIDEO || it.kind == LayerKind.COVER || it.kind == LayerKind.FX } to p.clips.map { listOf(it.poses, it.place, it.mask, it.fxStrength, it.look, it.lookStrength, it.lut, it.adjust, it.curves, it.bands) }
         val changed = live(stage.project) != live(target)
         stage.project = target
         if (state == built) {
@@ -353,6 +357,9 @@ class EditorModel(private val app: Application, initial: Project, private val on
     }
 
     fun pause() { player?.pause() }
+
+    /** The app goes to the background: stops the preview and saves at once, because Android may close the app from here on. */
+    fun leave() { pause(); saveJob?.cancel(); onSave(project) }
 
     /** Plays as soon as there is something to play. False while there is no picture to play on yet. */
     fun start(): Boolean { player?.play() ?: return false; return true }

@@ -417,6 +417,7 @@ fun SoundLibraryPanel(model: EditorModel) {
     var playing by remember { mutableStateOf<String?>(null) }
     fun hush() { player?.release(); player = null; playing = null }
     DisposableEffect(Unit) { onDispose { player?.release() } }
+    OnLeave { hush() }
     Chips {
         Choice("Effects", !music) { hush(); music = false }
         Choice("Music", music) { hush(); music = true }

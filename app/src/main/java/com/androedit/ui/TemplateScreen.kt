@@ -169,6 +169,7 @@ fun TemplateScreen(app: AppModel, t: Template) {
     var quiet by remember { mutableStateOf(false) }
     val model = remember(project) { project?.let { EditorModel(context as Application, it) {} } }
     DisposableEffect(model) { onDispose { model?.release() } }
+    OnLeave { model?.pause() }
     Column(Modifier.fillMaxSize()) {
         StudioBar(t.name, { app.back() }) {
             IconButton({ quiet = !quiet; model?.muted = quiet }) { Icon(if (quiet) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp, if (quiet) "Turn the sound on" else "Turn the sound off") }

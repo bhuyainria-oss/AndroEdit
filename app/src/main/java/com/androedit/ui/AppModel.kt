@@ -21,6 +21,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -61,6 +63,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var replacement by mutableStateOf<Pair<String, Uri>?>(null)
 
     private var job: Job? = null
+    private val saving = Mutex()
+    private val savedAt = HashMap<String, Long>()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
     private val folder = File(app.filesDir, "projects").apply { mkdirs() }
     private val templateFolder = File(app.filesDir, "templates").apply { mkdirs() }
@@ -128,7 +132,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val target = File(folder, "${stamped.id}.json")
             val temp = File(folder, "${stamped.id}.tmp")
-            runCatching { temp.writeText(json.encodeToString(Project.serializer(), stamped)); temp.renameTo(target) }
+            // One after another, and never an older version over a newer one.
+            saving.withLock {
+                if ((savedAt[stamped.id] ?: 0) > stamped.updatedAt) return@withLock
+                savedAt[stamped.id] = stamped.updatedAt
+                runCatching { temp.writeText(json.encodeToString(Project.serializer(), stamped)); temp.renameTo(target) }
+            }
         }
     }
 
@@ -150,7 +159,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteDraft(project: Project) {
         drafts.removeAll { it.id == project.id }
-        viewModelScope.launch(Dispatchers.IO) { File(folder, "${project.id}.json").delete() }
+        viewModelScope.launch(Dispatchers.IO) { saving.withLock { savedAt[project.id] = System.currentTimeMillis(); File(folder, "${project.id}.json").delete() } }
     }
 
     /** Runs one long job at a time, in a scope that survives leaving the screen. */

@@ -46,7 +46,7 @@ object Compositor {
      * Clips listed in [missing] are shown as a dark placeholder.
      */
     fun build(context: Context, project: Project, width: Int, height: Int, forPreview: Boolean, fps: Int = project.fps, stage: Stage = Stage(project), missing: Set<String> = emptySet()): Composition {
-        val main = EditedMediaItemSequence.withAudioAndVideoFrom(project.clips.map { item(context, it, project, width, height, fps, forPreview, missing) })
+        val main = EditedMediaItemSequence.withAudioAndVideoFrom(project.clips.map { item(context, it, project, width, height, fps, forPreview, missing, stage) })
         val sequences = mutableListOf(main)
         project.sounds.filter { it.uri !in missing }.forEach { s -> soundSequence(context, s, project.durationMs)?.let(sequences::add) }
         project.layers.filter { it.kind == LayerKind.VIDEO && it.volume > 0f && it.uri !in missing }.forEach { l -> soundSequence(context, overlaySound(l), project.durationMs)?.let(sequences::add) }
@@ -94,7 +94,7 @@ object Compositor {
         MediaItem.ClippingConfiguration.Builder().setStartPositionMs(c.startMs).setEndPositionMs(c.endMs).build(),
     ).build()
 
-    private fun item(context: Context, c: Clip, project: Project, width: Int, height: Int, fps: Int, forPreview: Boolean, missing: Set<String>): EditedMediaItem {
+    private fun item(context: Context, c: Clip, project: Project, width: Int, height: Int, fps: Int, forPreview: Boolean, missing: Set<String>, stage: Stage): EditedMediaItem {
         if (c.uri in missing) return EditedMediaItem.Builder(MediaItem.Builder().setUri(Placeholder.uri(context)).setImageDurationMs(c.durationMs).build())
             .setDurationUs(c.durationMs * 1000).setRemoveAudio(true).setFrameRate(fps)
             .setEffects(Effects(emptyList(), listOf(CanvasFit(width, height, com.androedit.model.Backdrop.FILL)))).build()
@@ -107,7 +107,7 @@ object Compositor {
         return EditedMediaItem.Builder(media)
             .setDurationUs((if (c.isImage) c.durationMs else c.sourceMs) * 1000)
             .setRemoveAudio(!c.hasAudio || c.volume <= 0f)
-            .setEffects(Effects(audio, clipEffects(context, c, project, width, height, forPreview)))
+            .setEffects(Effects(audio, clipEffects(context, c, project, width, height, forPreview, stage)))
             .apply {
                 if (c.isImage) setFrameRate(fps) else {
                     if (!c.steady || c.speed != 1f) setSpeed(ClipSpeed(c))
@@ -118,13 +118,15 @@ object Compositor {
             .build()
     }
 
-    fun clipEffects(context: Context, c: Clip, project: Project, width: Int, height: Int, forPreview: Boolean = false): List<Effect> = buildList {
+    fun clipEffects(context: Context, c: Clip, project: Project, width: Int, height: Int, forPreview: Boolean = false, stage: Stage? = null): List<Effect> = buildList {
         if (!c.crop.isFull) add(Crop(c.crop.left * 2 - 1, c.crop.right * 2 - 1, 1 - c.crop.bottom * 2, 1 - c.crop.top * 2))
         if (c.cutout.mode != KeyMode.NONE) add(ClipCutout(c, forPreview))
         if (c.flipH || c.flipV) add(ScaleAndRotateTransformation.Builder().setScale(if (c.flipH) -1f else 1f, if (c.flipV) -1f else 1f).build())
         if (c.rotation != 0) add(ScaleAndRotateTransformation.Builder().setRotationDegrees(-c.rotation.toFloat()).build())
         val grade = Grades.of(context, c)
-        if (!grade.isLinear || c.adjust.sharpness > 0f || c.adjust.vignette > 0f) add(GradeFx(grade, c.adjust.sharpness, c.adjust.vignette))
+        // In the preview the colours are read live, so a slider shows at once instead of starting the player again.
+        if (forPreview && c.graded) add(GradeFx(grade, c.adjust.sharpness, c.adjust.vignette, LiveGrade(context, c, stage ?: Stage(project))))
+        else if (!grade.isLinear || c.adjust.sharpness > 0f || c.adjust.vignette > 0f) add(GradeFx(grade, c.adjust.sharpness, c.adjust.vignette))
         else if (!grade.isIdentity) {
             val gl = Looks.matrixFor(c.look, c.lookStrength, c.adjust).toGl()
             add(RgbMatrix { _, _ -> gl })

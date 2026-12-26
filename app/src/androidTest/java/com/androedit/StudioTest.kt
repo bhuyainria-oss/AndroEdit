@@ -14,6 +14,9 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
@@ -283,8 +286,17 @@ class StudioTest {
         return b.copy(Bitmap.Config.ARGB_8888, false)
     }
 
+    /** Long rows only hold what can be seen, so what is further along has to be scrolled to first. */
+    private fun reveal(text: String) {
+        val wanted = hasText(text) or hasContentDescription(text)
+        if (ui.onAllNodes(wanted).fetchSemanticsNodes().isNotEmpty()) return
+        val rows = ui.onAllNodes(hasScrollToNodeAction())
+        for (i in rows.fetchSemanticsNodes().indices) if (runCatching { rows[i].performScrollToNode(wanted) }.isSuccess) return
+    }
+
     private fun tap(text: String) {
         ui.waitForIdle()
+        reveal(text)
         val byText = ui.onAllNodesWithText(text)
         val node = (if (byText.fetchSemanticsNodes().isNotEmpty()) byText else ui.onAllNodes(hasContentDescription(text))).onFirst()
         runCatching { node.performScrollTo() }  // some buttons sit outside any scrolling row
