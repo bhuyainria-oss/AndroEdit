@@ -70,6 +70,9 @@ class SpeedTest {
         say(". $name slider at $r, texts ${ui.onAllNodes(androidx.compose.ui.test.isRoot()).fetchSemanticsNodes().size}")
         fun texts() = ui.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes().mapNotNull { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.joinToString() }
         say(". before ${texts().take(30)}")
+        phone.takeScreenshot()?.copy(Bitmap.Config.ARGB_8888, false)?.let { b ->
+            say(". $name grid " + (1..23).joinToString(" | ") { j -> (1..5).joinToString(" ") { i -> "%06x".format(b.getPixel(b.width * i / 6, b.height * j / 24) and 0xFFFFFF) } })
+        }
         val seen = mutableListOf<Pair<Long, IntArray>>()
         val began = System.nanoTime()
         val fd = phone.executeShellCommand("input swipe ${(r.right - r.width * 0.06f).toInt()} $y ${(r.left + r.width * 0.06f).toInt()} $y 3000")

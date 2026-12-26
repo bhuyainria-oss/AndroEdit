@@ -243,7 +243,7 @@ class EditorModel(private val app: Application, initial: Project, private val on
         if (player == null) {
             player = CompositionPlayer.Builder(app).build().also { p ->
                 val l = object : Player.Listener {
-                    override fun onRenderedFirstFrame() { landed.value++; unheard = 0; Log.i("AndroEdit", "speed . landed ${landed.value} at ${System.currentTimeMillis() % 100000}") }
+                    override fun onRenderedFirstFrame() { landed.value++; Log.i("AndroEdit", "speed . landed ${landed.value} at ${System.currentTimeMillis() % 100000}") }
                     override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying; if (isPlaying) tick() }
                     override fun onPlaybackStateChanged(state: Int) {
                         Log.i("AndroEdit", "speed . state $state at ${System.currentTimeMillis() % 100000}")
@@ -390,9 +390,14 @@ class EditorModel(private val app: Application, initial: Project, private val on
                 lastSeek = to
                 val before = landed.value
                 player?.seekTo(to)
-                // Some pictures arrive without being announced, so the wait is short once that has happened twice.
-                val told = withTimeoutOrNull(if (unheard >= 2) 70 else 450) { landed.first { it != before } }
-                unheard = if (told == null) unheard + 1 else 0
+                // Normally the player says when the picture is there. Should it be ready without a word, a moment more is enough.
+                val told = withTimeoutOrNull(3_000) {
+                    while (landed.value == before) {
+                        val quiet = player?.playbackState != Player.STATE_BUFFERING
+                        if (withTimeoutOrNull(if (quiet) 160 else 60) { landed.first { it != before } } == null && quiet && player?.playbackState != Player.STATE_BUFFERING) break
+                    }
+                    landed.value
+                }
                 Log.i("AndroEdit", "speed . sought $to at ${System.currentTimeMillis() % 100000} told $told state ${player?.playbackState}")
                 delay(8)
                 if (playing) break
@@ -401,7 +406,6 @@ class EditorModel(private val app: Application, initial: Project, private val on
     }
     private var stale = false
     private val landed = MutableStateFlow(0)
-    private var unheard = 0
     private var lastSeek = -1L
 
     // ---- Edits ----------------------------------------------------------------------------
