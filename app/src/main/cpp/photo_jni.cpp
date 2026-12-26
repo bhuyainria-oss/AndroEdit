@@ -73,7 +73,7 @@ NATIVE(void, small)(JNIEnv* env, jobject, jobject yb, jint yRow, jint yStep, job
   const float ys = full ? 1.f : 255.f / 219.f, cs = full ? 1.f : 255.f / 224.f, y0 = full ? 0.f : 16.f;
   auto put = [](float v) { return uint8_t(v <= 0 ? 0 : v >= 255 ? 255 : v + 0.5f); };
   for (int oy = 0; oy < l.p.h; oy++) {
-    uint8_t* o = l.p.px + size_t(oy) * l.p.stride;
+    uint8_t* o = l.p.px + size_t(oy) * l.p.step;
     for (int ox = 0; ox < l.p.w; ox++, o += 4) {
       int sum = 0;
       for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
