@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.androedit.model.Box
+import com.androedit.model.within
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -48,18 +49,18 @@ private enum class Grab { NONE, MOVE, LT, RT, LB, RB, L, T, R, B }
 private fun drag(b: Box, grab: Grab, dx: Float, dy: Float, k: Float?): Box {
     val least = 0.06f
     if (grab == Grab.MOVE) {
-        val x = dx.coerceIn(-b.left, 1 - b.right)
-        val y = dy.coerceIn(-b.top, 1 - b.bottom)
+        val x = dx.within(-b.left, 1 - b.right)
+        val y = dy.within(-b.top, 1 - b.bottom)
         return Box(b.left + x, b.top + y, b.right + x, b.bottom + y)
     }
     // One side at a time. With a locked shape, the box grows evenly around its middle.
     if (grab == Grab.L || grab == Grab.R || grab == Grab.T || grab == Grab.B) {
         val flat = grab == Grab.L || grab == Grab.R
         if (k == null) return when (grab) {
-            Grab.L -> b.copy(left = (b.left + dx).coerceIn(0f, b.right - least))
-            Grab.R -> b.copy(right = (b.right + dx).coerceIn(b.left + least, 1f))
-            Grab.T -> b.copy(top = (b.top + dy).coerceIn(0f, b.bottom - least))
-            else -> b.copy(bottom = (b.bottom + dy).coerceIn(b.top + least, 1f))
+            Grab.L -> b.copy(left = (b.left + dx).within(0f, b.right - least))
+            Grab.R -> b.copy(right = (b.right + dx).within(b.left + least, 1f))
+            Grab.T -> b.copy(top = (b.top + dy).within(0f, b.bottom - least))
+            else -> b.copy(bottom = (b.bottom + dy).within(b.top + least, 1f))
         }
         val cx = (b.left + b.right) / 2
         val cy = (b.top + b.bottom) / 2

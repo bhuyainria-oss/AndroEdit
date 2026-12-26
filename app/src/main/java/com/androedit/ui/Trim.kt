@@ -74,6 +74,7 @@ import com.androedit.model.LayerKind
 import com.androedit.model.Project
 import com.androedit.model.timed
 import com.androedit.model.trimClip
+import com.androedit.model.within
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.max
@@ -112,8 +113,8 @@ class TrimState(val length: Long, fps: Float, from: Long = 0, to: Long = length)
         if (ms < w.first + edge) scrollTo(ms - edge) else if (ms > w.last - edge) scrollTo(ms + edge - span)
     }
 
-    fun start(ms: Long) { from = ms.coerceIn(0, length - LEAST); if (to < from + LEAST) to = length; show(from) }
-    fun end(ms: Long) { to = ms.coerceIn(LEAST, length); if (from > to - LEAST) from = 0; show(to) }
+    fun start(ms: Long) { from = ms.within(0, length - LEAST); if (to < from + LEAST) to = length; show(from) }
+    fun end(ms: Long) { to = ms.within(minOf(LEAST, length), length); if (from > to - LEAST) from = 0; show(to) }
     fun mode(out: Boolean) {
         takeOut = out
         // Taking out everything makes no sense, so a part in the middle is offered instead.

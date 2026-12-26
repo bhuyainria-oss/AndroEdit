@@ -63,6 +63,7 @@ import com.androedit.model.Band
 import com.androedit.model.CurveKnot
 import com.androedit.model.Curves
 import com.androedit.model.Grade
+import com.androedit.model.within
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -135,7 +136,7 @@ fun CurveEditor(c: Curves, onChange: (Curves) -> Unit) {
                         e.consume()
                         val k = knots
                         // The ends only move up and down, and the others stay in order.
-                        val nx = if (i == 0) 0f else if (i == k.lastIndex) 1f else x(e.position.x).coerceIn(k[i - 1].x + 0.05f, k[i + 1].x - 0.05f)
+                        val nx = if (i == 0) 0f else if (i == k.lastIndex) 1f else x(e.position.x).within(k[i - 1].x + 0.05f, k[i + 1].x - 0.05f)
                         send(k.mapIndexed { n, q -> if (n == i) CurveKnot(nx, y(e.position.y)) else q })
                     }
                 }

@@ -506,6 +506,29 @@ class PowerTest {
         assertTrue(change(base, Retouch.reshape(base, grid)) > 0.05)
     }
 
+    /** The shortest sounds are shorter than the shortest length anything can be dragged to. */
+    @Test fun shortThingsCanBeDragged() {
+        val clip = runBlocking { MediaProbe.clip(context, asset("face.jpg")) }
+        val p = Project(
+            clips = listOf(clip, clip.copy(id = "b", endMs = 100)),
+            sounds = listOf(Sound(id = "s", uri = Template.BUILT_IN + "pop", name = "Pop", sourceMs = 90, atMs = 40), Sound(id = "k", uri = Template.BUILT_IN + "click", name = "Click", sourceMs = 30)),
+            layers = listOf(com.androedit.model.Layer(id = "l", kind = com.androedit.model.LayerKind.TEXT, startMs = 0, endMs = 100, text = "a")),
+        )
+        ui.runOnUiThread {
+            val m = com.androedit.ui.EditorModel(context.applicationContext as android.app.Application, p) {}
+            for (edge in com.androedit.ui.EditorModel.Edge.entries) for (by in listOf(-900L, -50L, 0L, 50L, 900L)) {
+                m.grab()
+                m.dragSound("s", edge, by, 20); m.dragSound("k", edge, by, 20); m.dragLayer("l", edge, by, 20)
+                if (edge != com.androedit.ui.EditorModel.Edge.BODY) m.dragClip("b", edge, by, 20)
+                m.letGo()
+                val now = m.project
+                assertTrue("a sound has no length after $edge $by: ${now.sounds}", now.sounds.all { it.durationMs > 0 && it.atMs >= 0 && it.startMs >= 0 })
+                assertTrue("a layer has no length after $edge $by", now.layers.all { it.endMs > it.startMs })
+            }
+            m.release()
+        }
+    }
+
     /** A colour changed after the preview was put together shows in it, exactly as it will be saved. */
     @Test fun coloursFollowLive() = runBlocking {
         val clip = MediaProbe.clip(context, video("live.mp4", 30) { x, _, _ -> if (x < w / 2) red else blue }).copy(look = "vivid")

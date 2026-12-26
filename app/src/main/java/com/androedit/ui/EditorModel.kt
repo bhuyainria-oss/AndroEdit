@@ -47,6 +47,7 @@ import com.androedit.model.LayerKind
 import com.androedit.model.Project
 import com.androedit.model.Sound
 import com.androedit.model.newId
+import com.androedit.model.within
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -625,7 +626,7 @@ class EditorModel(private val app: Application, initial: Project, private val on
                     }
                     Edge.START -> {
                         val least = if (l.kind == LayerKind.VIDEO) max(0, l.startMs - l.trimMs) else 0
-                        val s = snapped(l.startMs + by, points, reach).coerceIn(least, l.endMs - 200)
+                        val s = snapped(l.startMs + by, points, reach).within(least, l.endMs - 200)
                         l.copy(startMs = s, trimMs = if (l.kind == LayerKind.VIDEO) l.trimMs + s - l.startMs else 0)
                     }
                     Edge.END -> {
@@ -652,10 +653,10 @@ class EditorModel(private val app: Application, initial: Project, private val on
                         s.copy(atMs = (at + (pull ?: 0)).coerceIn(0, max(0, total - 200)))
                     }
                     Edge.START -> {
-                        val at = snapped(s.atMs + by, points, reach).coerceIn(max(0, s.atMs - s.startMs), s.atMs + s.durationMs - 200)
+                        val at = snapped(s.atMs + by, points, reach).within(max(0, s.atMs - s.startMs), s.atMs + s.durationMs - min(200, s.durationMs))
                         s.copy(atMs = at, startMs = s.startMs + at - s.atMs)
                     }
-                    Edge.END -> s.copy(endMs = s.startMs + (snapped(s.atMs + s.durationMs + by, points, reach) - s.atMs).coerceIn(200, s.sourceMs - s.startMs))
+                    Edge.END -> s.copy(endMs = s.startMs + (snapped(s.atMs + s.durationMs + by, points, reach) - s.atMs).within(min(200, s.durationMs), s.sourceMs - s.startMs))
                 }
             }
         }
@@ -674,8 +675,8 @@ class EditorModel(private val app: Application, initial: Project, private val on
             p.updateClip(id) {
                 if (edge == Edge.END) {
                     val length = snapped(start + c.durationMs + by, points, reach) - start
-                    c.copy(endMs = (c.startMs + (length * rate).toLong()).coerceIn(c.startMs + Project.MIN_CLIP_MS, c.sourceMs))
-                } else if (c.isImage) c.copy(endMs = (c.endMs - by).coerceIn(Project.MIN_CLIP_MS, c.sourceMs))
+                    c.copy(endMs = (c.startMs + (length * rate).toLong()).within(c.startMs + Project.MIN_CLIP_MS, c.sourceMs))
+                } else if (c.isImage) c.copy(endMs = (c.endMs - by).within(Project.MIN_CLIP_MS, c.sourceMs))
                 else c.copy(startMs = (c.startMs + (by * rate).toLong()).coerceIn(0, max(0, c.endMs - Project.MIN_CLIP_MS)))
             }
         }

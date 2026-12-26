@@ -50,8 +50,11 @@ def starts(n=9):
     out = []
     for _ in range(n):
         sh(f"am force-stop {A}"); time.sleep(1)
-        m = re.search(r"TotalTime: (\d+)", sh(f"am start -W -n {A}/.MainActivity"))
-        out.append(int(m.group(1))); time.sleep(1.5)
+        said = sh(f"am start -W -n {A}/.MainActivity")
+        m = re.search(r"TotalTime: (\d+)", said)
+        if m: out.append(int(m.group(1)))
+        else: print("no start time:", said)
+        time.sleep(1.5)
     return out
 
 def summary(v):
@@ -62,7 +65,8 @@ def summary(v):
 def run(apk):
     r = {}
     subprocess.run(["adb", "uninstall", A], capture_output=True)
-    print(subprocess.run(["adb", "install", apk], capture_output=True, text=True).stdout.strip())
+    i = subprocess.run(["adb", "install", "-t", apk], capture_output=True, text=True)
+    if "Success" not in i.stdout: raise SystemExit("install: " + i.stdout + i.stderr)
     sh(f"cmd package compile --reset {A}")
     r["start, just installed"] = starts()
     # What the phone does by itself on the first night: it prepares the parts that the profile names.

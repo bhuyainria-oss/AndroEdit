@@ -667,3 +667,7 @@ class History(initial: Project, private val limit: Int = 150) {
     fun undo() { if (canUndo) { future.addLast(current); current = past.removeLast() } }
     fun redo() { if (canRedo) { past.addLast(current); current = future.removeLast() } }
 }
+
+/** Keeps a number between two others. If they cross, as they do for something shorter than the shortest it could be cut to, the first counts. */
+fun Long.within(from: Long, to: Long): Long = if (to <= from) from else coerceIn(from, to)
+fun Float.within(from: Float, to: Float): Float = if (!(to > from)) from else coerceIn(from, to)
