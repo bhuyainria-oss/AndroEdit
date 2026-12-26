@@ -243,10 +243,9 @@ class EditorModel(private val app: Application, initial: Project, private val on
         if (player == null) {
             player = CompositionPlayer.Builder(app).build().also { p ->
                 val l = object : Player.Listener {
-                    override fun onRenderedFirstFrame() { landed.value++; Log.i("AndroEdit", "speed . landed ${landed.value} at ${System.currentTimeMillis() % 100000}") }
+                    override fun onRenderedFirstFrame() { landed.value++ }
                     override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying; if (isPlaying) tick() }
                     override fun onPlaybackStateChanged(state: Int) {
-                        Log.i("AndroEdit", "speed . state $state at ${System.currentTimeMillis() % 100000}")
                         if (state == Player.STATE_ENDED) { p.pause(); positionMs = max(0, project.durationMs - 1) }
                     }
                     override fun onPlayerError(error: PlaybackException) {
@@ -391,14 +390,12 @@ class EditorModel(private val app: Application, initial: Project, private val on
                 val before = landed.value
                 player?.seekTo(to)
                 // Normally the player says when the picture is there. Should it be ready without a word, a moment more is enough.
-                val told = withTimeoutOrNull(3_000) {
+                withTimeoutOrNull(3_000) {
                     while (landed.value == before) {
                         val quiet = player?.playbackState != Player.STATE_BUFFERING
                         if (withTimeoutOrNull(if (quiet) 160 else 60) { landed.first { it != before } } == null && quiet && player?.playbackState != Player.STATE_BUFFERING) break
                     }
-                    landed.value
                 }
-                Log.i("AndroEdit", "speed . sought $to at ${System.currentTimeMillis() % 100000} told $told state ${player?.playbackState}")
                 delay(8)
                 if (playing) break
             }
