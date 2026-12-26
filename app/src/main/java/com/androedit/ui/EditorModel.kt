@@ -286,7 +286,7 @@ class EditorModel(private val app: Application, initial: Project, private val on
             it.copy(
                 before = null, fxStrength = 0f, mask = if (it.mask.shape == MaskShape.NONE) Mask() else Mask(MaskShape.RECT),
                 poses = emptyList(), place = if (it.poses.isEmpty() && it.place == null) null else Pose(0),
-            ).let { c -> if (fixed || !c.graded) c else c.copy(look = "any", lookStrength = 1f, lut = "", curves = Curves(), bands = emptyList(), adjust = Adjust()) }
+            ).let { c -> if (fixed || !c.graded) c else c.copy(look = "any", lookStrength = 1f, lut = "", curves = com.androedit.model.Curves(), bands = emptyList(), adjust = com.androedit.model.Adjust()) }
         },
         layers = p.layers.mapNotNull {
             when (it.kind) {

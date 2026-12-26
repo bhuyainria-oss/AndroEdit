@@ -511,7 +511,7 @@ class PowerTest {
         val clip = MediaProbe.clip(context, video("live.mp4", 30) { x, _, _ -> if (x < w / 2) red else blue }).copy(look = "vivid")
         val p = Project(clips = listOf(clip))
         val changes = mapOf(
-            "filter" to clip.copy(look = "mono"), "slider" to clip.copy(look = "vivid", adjust = com.androedit.model.Adjust(exposure = 0.3f, warmth = 0.4f, vignette = 0.5f)),
+            "filter" to clip.copy(look = "noir"), "slider" to clip.copy(look = "vivid", adjust = com.androedit.model.Adjust(exposure = 0.3f, warmth = 0.4f, vignette = 0.5f)),
             "nothing" to clip,
         )
         for ((name, changed) in changes) {
