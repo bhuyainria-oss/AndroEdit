@@ -668,8 +668,10 @@ class PowerTest {
         // It plays by itself, and stops and goes on with a tap.
         fun picture() = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()?.copy(Bitmap.Config.ARGB_8888, false)
         fun moving(): Boolean {
+            // In a test the screen's own clock stands still unless it is moved on.
+            repeat(10) { ui.mainClock.advanceTimeByFrame() }
             val i = picture() ?: return false
-            Thread.sleep(700)
+            repeat(14) { ui.mainClock.advanceTimeByFrame(); Thread.sleep(50) }
             val j = picture() ?: return false
             return (0 until 900).count { k -> val u = i.width * (3 + k % 30) / 36; val v = i.height * (15 + k / 30) / 90; i.getPixel(u, v) != j.getPixel(u, v) } > 60
         }

@@ -53,7 +53,7 @@ for again in $REPEAT; do for full in StudioTest#{editorTools,overlayFollowsItsKe
 done; done
 adb pull /sdcard/Android/data/$APP/files/shots . || true
 echo "::warning title=all tests::$summary"
-[[ "$MESSAGE" == *"[only "* ]] && exit $failed
+[[ "$MESSAGE" == *"[only "* && "$MESSAGE" != *"[release]"* ]] && exit $failed
 # The release build is shrunk, which can break things the debug build doesn't show: open it on a real video.
 ./gradlew assembleRelease || exit 1
 adb uninstall $APP >/dev/null
@@ -74,4 +74,7 @@ else
   detail=${detail//'%'/'%25'}; detail=${detail//$'\r'/}; detail=${detail//$'\n'/'%0A'}
   echo "::error title=release build (video $id, ready $ready)::$detail"
 fi
+# The shrunk build again, in real time: templates move in the list, and one plays in full when it is opened.
+for a in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $a 1; done
+python3 .github/release_check.py || failed=1
 exit $failed
