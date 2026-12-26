@@ -114,6 +114,8 @@ fun ReelView(t: Template, moving: Boolean, modifier: Modifier = Modifier, hold: 
             // Nothing is made ready, or moves, while a finger is scrolling past.
             while (wait()) delay(60)
             val p = SampleFiles.project(context, t)
+            // Opened here, or the first drawing would wait for them.
+            withContext(kotlinx.coroutines.Dispatchers.IO) { p.layers.forEach { LayerPainter.typeface(context, it) } }
             reel = TemplateReel(context, p, w, h)
             reel.open()
             project = p
