@@ -11,11 +11,11 @@ import org.json.JSONArray
 
 /** AndroEdit's own stickers. They are drawn as shapes, so they stay crisp at any size, and most can take any colour. */
 object Art {
-    /** Stands before the id in a sticker's text, where an emoji would be. */
     /** A sticker's colour as it is stored: plain white stands for its own colours, so a white one is a hair off white. */
     fun tint(picked: Long) = when (picked) { 0L -> 0xFFFFFFFF; 0xFFFFFFFF -> 0xFFFEFEFE; else -> picked }
     fun shown(stored: Long) = when (stored) { 0xFFFFFFFF -> 0L; 0xFFFEFEFE -> 0xFFFFFFFF; else -> stored }
 
+    /** Stands before the id in a sticker's text, where an emoji would be. */
     const val MARK = "art:"
 
     private class Part(val path: Path, val fill: Int?, val line: Int?, val width: Float, val dashed: Boolean, val ownFill: Boolean, val ownLine: Boolean)
