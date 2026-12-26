@@ -23,6 +23,25 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.androedit.media.Behind
+import com.androedit.media.Background
+import com.androedit.media.Detail
+import com.androedit.media.Edge
+import com.androedit.media.Film
+import com.androedit.media.Focus
+import com.androedit.media.FocusMode
+import com.androedit.media.Pen
+import com.androedit.media.PhotoEdit
+import com.androedit.media.PhotoEngine
+import com.androedit.media.PhotoFile
+import com.androedit.media.Portrait
+import com.androedit.media.QuickTools
+import com.androedit.media.Recipe
+import com.androedit.media.Retouch
+import com.androedit.media.Scribble
+import com.androedit.media.Surround
+import com.androedit.media.Touch
+import com.androedit.model.Adjust
 import com.androedit.media.ExportOptions
 import com.androedit.media.Exporter
 import com.androedit.media.Fonts
@@ -388,6 +407,126 @@ class PowerTest {
         ui.runOnUiThread { app.open(Screen.Photo(Uri.parse(b.uri))) }
         Thread.sleep(2_500)
         tap("Straighten"); shot("p27_straighten"); tap("Done"); tap("Adjust"); shot("p28_photo_adjust"); tap("Done"); tap("Text"); tap("Styles"); shot("p29_photo_text")
+    }
+
+    /** The average change between two pictures of one size, from 0 to 255. */
+    private fun change(a: Bitmap, b: Bitmap): Double {
+        assertEquals(a.width to a.height, b.width to b.height)
+        var sum = 0L
+        var n = 0
+        for (y in 0 until a.height step 5) for (x in 0 until a.width step 5) { val p = a.getPixel(x, y); val q = b.getPixel(x, y); sum += abs(Color.red(p) - Color.red(q)) + abs(Color.green(p) - Color.green(q)) + abs(Color.blue(p) - Color.blue(q)); n += 3 }
+        return sum.toDouble() / n
+    }
+
+    /** Every setting of the photo editor does something, and what is saved looks like what was shown. */
+    @Test fun photoTools() = runBlocking {
+        val small = MediaProbe.loadBitmap(context, asset("face.jpg"), 3000)
+        val base = Bitmap.createScaledBitmap(small, 2600, 2600, true).copy(Bitmap.Config.ARGB_8888, true)
+        val engine = PhotoEngine(context)
+        val painter = LayerPainter(context)
+        val plain = PhotoEdit(base)
+        val start = engine.preview(plain)
+        assertEquals(1400, start.width)
+        fun recipe(f: (Recipe) -> Recipe) = plain.copy(recipe = f(plain.recipe))
+        val edits = linkedMapOf(
+            "clarity" to recipe { it.copy(detail = Detail(clarity = 0.8f)) }, "texture" to recipe { it.copy(detail = Detail(texture = 0.9f)) }, "dehaze" to recipe { it.copy(detail = Detail(dehaze = 0.7f)) },
+            "hdr" to recipe { it.copy(detail = Detail(hdr = 0.8f)) }, "noise" to recipe { it.copy(detail = Detail(smooth = 0.9f)) },
+            "grain" to recipe { it.copy(film = Film(grain = 0.7f)) }, "glow" to recipe { it.copy(film = Film(glow = 0.8f)) }, "halo" to recipe { it.copy(film = Film(halation = 1f)) },
+            "whites" to recipe { it.copy(adjust = Adjust(whites = 0.8f)) }, "blacks" to recipe { it.copy(adjust = Adjust(blacks = -0.8f)) }, "hue" to recipe { it.copy(adjust = Adjust(hue = 0.3f)) }, "tints" to recipe { it.copy(adjust = Adjust(darkTint = 0.7f, lightTint = 0.7f)) },
+            "filter" to recipe { it.copy(look = "gold200") }, "curves" to recipe { it.copy(curves = Curves(all = listOf(CurveKnot(0f, 0f), CurveKnot(0.5f, 0.7f), CurveKnot(1f, 1f)))) }, "effect" to recipe { it.copy(fx = VideoFx.HALFTONE) },
+            "people sharp" to plain.copy(focus = Focus(FocusMode.PERSON, blur = 0.8f)), "circle" to plain.copy(focus = Focus(FocusMode.CIRCLE, size = 0.3f, blur = 0.8f)), "band" to plain.copy(focus = Focus(FocusMode.BAND, size = 0.3f, turn = 20f)),
+            "new background" to plain.copy(background = Background(Behind.COLOUR, 0xFF00C2FF)), "tilt" to plain.copy(tiltV = 0.6f, tiltH = -0.4f),
+        )
+        for ((name, e) in edits) {
+            var began = System.nanoTime()
+            val seen = engine.preview(e)
+            val quick = (System.nanoTime() - began) / 1_000_000
+            began = System.nanoTime()
+            val saved = engine.full(e, painter)
+            val whole = (System.nanoTime() - began) / 1_000_000
+            assertEquals(base.width, saved.width)
+            val d = change(start, seen)
+            val off = change(seen, Bitmap.createScaledBitmap(saved, seen.width, seen.height, true))
+            say("photo %-14s changes %5.1f, preview against saved %4.1f, %d ms and %d ms".format(name, d, off, quick, whole))
+            assertTrue("$name does nothing", d > if (name == "halo") 0.02 else 0.25)
+            assertTrue("$name looks different when saved: $off", off < 6)
+        }
+        // The space around a photo, in every style, never grows the picture.
+        for (k in Edge.entries.drop(1)) {
+            val f = engine.full(recipe { it.copy(surround = Surround(edge = k, colour = 0xFF336699)) }, painter)
+            assertTrue("$k is ${f.width}x${f.height}", maxOf(f.width, f.height) in 2590..2601)
+            if (k != Edge.FILM) assertEquals("$k", 0xFF336699.toInt(), f.getPixel(2, 2))
+        }
+        val tall = engine.full(recipe { it.copy(surround = Surround(ratio = 9f / 16, blurred = true)) }, painter)
+        assertEquals(9.0 / 16, tall.width.toDouble() / tall.height, 0.01)
+        // See-through stays see-through, also in the file.
+        val clear = engine.full(plain.copy(background = Background(Behind.NOTHING)), painter)
+        val file = QuickTools.saveBitmap(context, clear, "Test", PhotoFile.PNG)
+        val again = MediaProbe.loadBitmap(context, file, 4000)
+        say("see-through: corner alpha ${Color.alpha(again.getPixel(4, 4))}, middle ${Color.alpha(again.getPixel(again.width / 2, again.height / 2))}, type ${context.contentResolver.getType(file)}")
+        assertTrue(Color.alpha(again.getPixel(4, 4)) < 30 && Color.alpha(again.getPixel(again.width / 2, again.height / 2)) > 220)
+        assertEquals("image/png", context.contentResolver.getType(file))
+        context.contentResolver.delete(file, null, null)
+        // Lines, and an eraser that spares the photo.
+        val line = Scribble(Pen.PEN, 0xFFFF0000, 0.03f, floatArrayOf(0.1f, 0.5f, 0.5f, 0.5f, 0.9f, 0.5f))
+        val drawn = engine.full(plain.copy(scribbles = listOf(line, Scribble(Pen.ERASER, 0, 0.05f, floatArrayOf(0.7f, 0.4f, 0.7f, 0.6f)))), painter)
+        assertEquals(0xFFFF0000.toInt(), drawn.getPixel(520, 1300))
+        assertEquals(base.getPixel(1820, 1300), drawn.getPixel(1820, 1300))
+        // Faces
+        val faces = Retouch.faces(base)
+        say("faces ${faces.size}, outline ${faces.firstOrNull()?.outline?.size}, eyes ${faces.firstOrNull()?.eyes?.size}, lips ${faces.firstOrNull()?.lips?.size}")
+        assertTrue(faces.isNotEmpty() && faces[0].eyes.size == 2 && faces[0].lips != null)
+        for ((name, p) in linkedMapOf("smooth" to Portrait(smooth = 1f), "light" to Portrait(light = 1f), "eyes" to Portrait(eyes = 1f), "teeth" to Portrait(teeth = 1f), "lips" to Portrait(lips = 1f), "slim" to Portrait(slim = 1f), "big" to Portrait(big = 1f))) {
+            val began = System.nanoTime()
+            val d = change(base, Retouch.portrait(base, faces, p))
+            say("portrait $name changes %.3f, %d ms".format(d, (System.nanoTime() - began) / 1_000_000))
+            assertTrue("portrait $name does nothing", d > if (name == "teeth") 0.0 else 0.002)
+        }
+        val spot = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888).also { android.graphics.Canvas(it).drawCircle(1300f, 1300f, 300f, android.graphics.Paint().apply { color = Color.WHITE }) }
+        for (t in Touch.entries) {
+            val d = Retouch.touch(base, spot, t, 0.8f, 0.05f)
+            say("brush $t changes %.2f".format(change(base, d)))
+            assertTrue("$t does nothing", change(base, d) > 0.01)
+            assertEquals("$t reaches too far", base.getPixel(20, 20), d.getPixel(20, 20))
+        }
+        val grid = FloatArray(Retouch.GRID * Retouch.GRID * 2)
+        Retouch.push(grid, android.graphics.PointF(0.5f, 0.5f), android.graphics.PointF(0.05f, 0f), 0.15f, base.width, base.height)
+        assertTrue(change(base, Retouch.reshape(base, grid)) > 0.05)
+    }
+
+    /** Opens every tool of the photo editor and uses it once. */
+    @Test fun photoScreens() {
+        watch()
+        val app = ViewModelProvider(ui.activity)[AppModel::class.java]
+        ui.runOnUiThread { app.open(Screen.Photo(asset("face.jpg"))) }
+        ui.waitUntil(20_000) { ui.onAllNodesWithText("Crop").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(800); shot("s01_photo")
+        fun wait(name: String, ms: Long = 60_000) = ui.waitUntil(ms) { ui.onAllNodes(hasContentDescription(name)).fetchSemanticsNodes().isNotEmpty() }
+        fun drag(name: String, x0: Float = 0.35f, x1: Float = 0.6f, y: Float = 0.5f) = ui.onNode(hasContentDescription(name)).performTouchInput { swipe(Offset(width * x0, height * y), Offset(width * x1, height * (y + 0.03f)), 400) }
+        tap("Straighten"); tap("Mirror"); shot("s02_turn"); tap("Done")
+        tap("Filters"); tap("Gold film"); shot("s03_filters"); tap("Done")
+        tap("Adjust"); for (t in listOf("Detail", "Film", "Curves", "Colours", "Tints")) { tap(t); shot("s04_$t") }; tap("Teal and orange"); tap("Reset"); tap("Done")
+        tap("Effects"); Thread.sleep(3_000); tap("Dream"); shot("s05_effects"); tap("Done")
+        tap("Blur"); tap("Circle"); drag("Photo"); shot("s06_blur"); tap("Off"); tap("Done")
+        tap("Background"); tap("Colour"); Thread.sleep(1_500); shot("s07_background"); tap("Keep"); tap("Done")
+        tap("Frame"); tap("Instant"); shot("s08_frame"); tap("Shape"); tap("9:16"); shot("s09_shape"); tap("Done")
+        tap("Portrait"); wait("Hold to see the original"); shot("s10_portrait"); tap("Apply")
+        ui.waitUntil(60_000) { ui.onAllNodesWithText("Save").fetchSemanticsNodes().isNotEmpty() }
+        tap("Brush"); drag("Paint where you want the change"); tap("Warmer"); shot("s11_brush"); tap("Apply here"); wait("Hold to see the original"); tap("Done")
+        tap("Heal"); ui.onNode(hasContentDescription("Tap what you want healed")).performTouchInput { click(Offset(width * 0.3f, height * 0.3f)) }; wait("Hold to see the original"); shot("s12_heal"); tap("Done")
+        tap("Reshape"); drag("Drag to reshape"); Thread.sleep(500); shot("s13_reshape"); tap("Apply")
+        ui.waitUntil(60_000) { ui.onAllNodesWithText("Save").fetchSemanticsNodes().isNotEmpty() }
+        tap("Draw"); drag("Draw on the photo"); tap("Neon"); drag("Draw on the photo", y = 0.3f); shot("s14_draw"); tap("Done")
+        tap("Text"); shot("s15_text"); tap("Done"); tap("Options"); shot("s16_options"); tap("Duplicate"); tap("Done")
+        tap("Undo"); tap("Redo"); shot("s17_all")
+        ui.onNode(hasContentDescription("Photo")).performTouchInput { click(Offset(width * 0.03f, height * 0.03f)) }
+        tap("More"); tap("Copy this look"); tap("Paste the look"); tap("PNG"); shot("s18_more"); tap("Done")
+        val began = System.currentTimeMillis()
+        tap("Save")
+        ui.waitUntil(60_000) { app.render?.let { it.finished != null || it.error != null } == true }
+        say("photo saved in ${System.currentTimeMillis() - began} ms, ${app.render?.error}")
+        assertEquals(null, app.render?.error)
+        shot("s19_saved")
     }
 
     /** Opens every tool that has a screen of its own and uses it, so the layout checks see each state. */
