@@ -330,7 +330,9 @@ class PhotoEngine(private val context: Context) {
         fun cut(b: Bitmap, keep: ByteArray): Bitmap {
             val out = b.copy(Bitmap.Config.ARGB_8888, true)
             out.setHasAlpha(true)
-            Canvas(out).drawBitmap(alpha(keep, b.width, b.height), 0f, 0f, Paint().apply { blendMode = android.graphics.BlendMode.DST_IN })
+            // Taking away what is not kept: a picture of only alpha counts as a stencil, and can remove but not keep.
+            val gone = ByteArray(keep.size) { (255 - (keep[it].toInt() and 255)).toByte() }
+            Canvas(out).drawBitmap(alpha(gone, b.width, b.height), 0f, 0f, Paint().apply { color = Color.BLACK; blendMode = android.graphics.BlendMode.DST_OUT })
             return out
         }
 

@@ -165,6 +165,111 @@
   "ms": 3600
  },
  {
+  "id": "airhorn",
+  "name": "Air horn",
+  "ms": 1100
+ },
+ {
+  "id": "boxing_bell",
+  "name": "Ring bell",
+  "ms": 3080
+ },
+ {
+  "id": "knock",
+  "name": "Knock on a door",
+  "ms": 1140
+ },
+ {
+  "id": "steps",
+  "name": "Footsteps",
+  "ms": 2400
+ },
+ {
+  "id": "fireworks",
+  "name": "Fireworks",
+  "ms": 4200
+ },
+ {
+  "id": "thunder",
+  "name": "Thunder",
+  "ms": 5000
+ },
+ {
+  "id": "campfire",
+  "name": "Campfire",
+  "ms": 6000
+ },
+ {
+  "id": "birds",
+  "name": "Birdsong",
+  "ms": 6000
+ },
+ {
+  "id": "crickets",
+  "name": "Night crickets",
+  "ms": 6000
+ },
+ {
+  "id": "bubbles",
+  "name": "Bubbles",
+  "ms": 2380
+ },
+ {
+  "id": "page",
+  "name": "Page turn",
+  "ms": 450
+ },
+ {
+  "id": "power_up",
+  "name": "Power up",
+  "ms": 900
+ },
+ {
+  "id": "power_down",
+  "name": "Power down",
+  "ms": 1300
+ },
+ {
+  "id": "tape_stop",
+  "name": "Tape stop",
+  "ms": 1200
+ },
+ {
+  "id": "message",
+  "name": "Message",
+  "ms": 940
+ },
+ {
+  "id": "reverse",
+  "name": "Reverse cymbal",
+  "ms": 1800
+ },
+ {
+  "id": "sub_drop",
+  "name": "Bass drop",
+  "ms": 2200
+ },
+ {
+  "id": "level_up",
+  "name": "Level up",
+  "ms": 1760
+ },
+ {
+  "id": "suspense",
+  "name": "Suspense",
+  "ms": 3720
+ },
+ {
+  "id": "magic",
+  "name": "Magic wand",
+  "ms": 2040
+ },
+ {
+  "id": "cheer",
+  "name": "Crowd cheer",
+  "ms": 3600
+ },
+ {
   "id": "night_drive",
   "name": "Night drive",
   "ms": 16000,
@@ -211,5 +316,89 @@
   "name": "Rush hour",
   "ms": 11294,
   "bpm": 170
+ },
+ {
+  "id": "rainy_window",
+  "name": "Rainy window",
+  "ms": 25263,
+  "bpm": 76
+ },
+ {
+  "id": "phantom_ride",
+  "name": "Phantom ride",
+  "ms": 14545,
+  "bpm": 132
+ },
+ {
+  "id": "first_light",
+  "name": "First light",
+  "ms": 15484,
+  "bpm": 124
+ },
+ {
+  "id": "corner_cafe",
+  "name": "Corner café",
+  "ms": 18462,
+  "bpm": 104
+ },
+ {
+  "id": "golden_hour",
+  "name": "Golden hour",
+  "ms": 17778,
+  "bpm": 108
+ },
+ {
+  "id": "pine_trail",
+  "name": "Pine trail",
+  "ms": 20870,
+  "bpm": 92
+ },
+ {
+  "id": "letter_home",
+  "name": "Letter home",
+  "ms": 28235,
+  "bpm": 68
+ },
+ {
+  "id": "bright_ideas",
+  "name": "Bright ideas",
+  "ms": 16552,
+  "bpm": 116
+ },
+ {
+  "id": "roller_disco",
+  "name": "Roller disco",
+  "ms": 16271,
+  "bpm": 118
+ },
+ {
+  "id": "liquid_city",
+  "name": "Liquid city",
+  "ms": 22069,
+  "bpm": 174
+ },
+ {
+  "id": "last_train",
+  "name": "Last train",
+  "ms": 21818,
+  "bpm": 88
+ },
+ {
+  "id": "iron_crown",
+  "name": "Iron crown",
+  "ms": 19200,
+  "bpm": 100
+ },
+ {
+  "id": "first_snow",
+  "name": "First snow",
+  "ms": 17143,
+  "bpm": 112
+ },
+ {
+  "id": "quiet_orbit",
+  "name": "Quiet orbit",
+  "ms": 24000,
+  "bpm": 60
  }
 ]

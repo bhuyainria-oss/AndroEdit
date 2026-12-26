@@ -506,7 +506,7 @@ class PowerTest {
         tap("Straighten"); tap("Mirror"); shot("s02_turn"); tap("Done")
         tap("Filters"); tap("Gold film"); shot("s03_filters"); tap("Done")
         tap("Adjust"); for (t in listOf("Detail", "Film", "Curves", "Colours", "Tints")) { tap(t); shot("s04_$t") }; tap("Teal and orange"); tap("Reset"); tap("Done")
-        tap("Effects"); Thread.sleep(3_000); tap("Dream"); shot("s05_effects"); tap("Done")
+        tap("Effects"); Thread.sleep(3_000); tap("Vignette"); shot("s05_effects"); tap("Done")
         tap("Blur"); tap("Circle"); drag("Photo"); shot("s06_blur"); tap("Off"); tap("Done")
         tap("Background"); tap("Colour"); Thread.sleep(1_500); shot("s07_background"); tap("Keep"); tap("Done")
         tap("Frame"); tap("Instant"); shot("s08_frame"); tap("Shape"); tap("9:16"); shot("s09_shape"); tap("Done")
