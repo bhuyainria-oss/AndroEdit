@@ -5,10 +5,20 @@ A = "com.androedit"
 def sh(cmd, t=120):
     return subprocess.run(["adb", "shell", cmd], capture_output=True, text=True, timeout=t).stdout
 
+def screen():
+    """What is on the screen, once the emulator's own complaints are out of the way."""
+    for _ in range(4):
+        sh("rm -f /sdcard/u.xml; uiautomator dump /sdcard/u.xml")
+        x = sh("cat /sdcard/u.xml")
+        m = re.search(r'text="(?:Close app|Wait)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', x)
+        if not m: return x
+        a, b, c, d = map(int, m.groups())
+        sh(f"input tap {(a + c) // 2} {(b + d) // 2}"); time.sleep(2)
+    return x
+
 def tap(label, wait=1.5):
     for _ in range(6):
-        sh("uiautomator dump /sdcard/u.xml")
-        x = sh("cat /sdcard/u.xml")
+        x = screen()
         m = re.search(r'(?:text|content-desc)="%s"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % re.escape(label), x)
         if m:
             a, b, c, d = map(int, m.groups())
@@ -82,7 +92,7 @@ def run(apk):
     sh(f"am force-stop {A}")
     sh(f"am start -W -n {A}/.MainActivity -a android.intent.action.SEND -d content://media/external/video/media/{vid} -t video/mp4 --eu android.intent.extra.STREAM content://media/external/video/media/{vid} --grant-read-uri-permission")
     time.sleep(12)
-    sh("uiautomator dump /sdcard/u.xml"); x = sh("cat /sdcard/u.xml")
+    x = screen()
     m = re.search(r'content-desc="Add a clip"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', x)
     if m:
         y = (int(m.group(2)) + int(m.group(4))) // 2
@@ -99,6 +109,7 @@ def run(apk):
 
 old, new = (glob.glob(p + "/app/build/**/*release*.apk", recursive=True)[0] for p in sys.argv[1:3])
 print(old, new)
+screen()
 a, b = [], []
 for _ in range(2):  # in turn, so that a slow spell on this machine hits both
     a.append(run(old)); b.append(run(new))
