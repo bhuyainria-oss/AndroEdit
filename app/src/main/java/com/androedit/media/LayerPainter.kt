@@ -34,6 +34,10 @@ val Layer.painted get() = kind != LayerKind.COVER && kind != LayerKind.VIDEO && 
 /** Draws text, stickers and pictures. The preview and the export both use it, so they always match. */
 class LayerPainter(private val context: Context) {
     private val images = HashMap<String, Bitmap?>()
+    private val coming = HashSet<String>()
+
+    /** When set, pictures are read in the background, and this is called once one can be drawn. Otherwise drawing waits for them. */
+    @Volatile var onReady: (() -> Unit)? = null
 
     /** Whether picture layers mix with what is already on the canvas. Only photos are drawn that way; in a video the GPU does it. */
     var blends = false
@@ -44,8 +48,17 @@ class LayerPainter(private val context: Context) {
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
     private val plate = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    fun image(uri: String): Bitmap? = images.getOrPut(uri) {
-        runCatching { MediaProbe.loadBitmap(context, Uri.parse(uri), side) }.getOrNull()
+    fun image(uri: String): Bitmap? {
+        synchronized(images) { if (uri in images) return images[uri] }
+        val tell = onReady ?: return load(uri)
+        if (synchronized(images) { coming.add(uri) }) LOADER.execute { load(uri); tell() }
+        return null
+    }
+
+    private fun load(uri: String): Bitmap? {
+        val b = runCatching { MediaProbe.loadBitmap(context, Uri.parse(uri), side) }.getOrNull()
+        synchronized(images) { images[uri] = b; coming.remove(uri) }
+        return b
     }
 
     /** Cuts out or masks a picture layer ahead of time. Slow, and not allowed on the main thread. */
@@ -301,6 +314,8 @@ class LayerPainter(private val context: Context) {
     }
 
     companion object {
+        private val LOADER = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "pictures").apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1 } }
+
         /** Drawn stickers come out as wide as emoji of the same size. */
         const val ART = 1.25f
 

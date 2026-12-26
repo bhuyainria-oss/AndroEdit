@@ -163,6 +163,7 @@ class EditorModel(private val app: Application, initial: Project, private val on
     private var lastEditAt = 0L
 
     init {
+        painter.onReady = { scope.launch(Dispatchers.Main) { redraw++ } }
         stage.onLate = {
             scope.launch(Dispatchers.Main) {
                 delay(120)

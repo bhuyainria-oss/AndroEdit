@@ -142,8 +142,10 @@ fun CleanScreen(app: AppModel, screen: Screen.Clean) {
         if (at < 0) return@LaunchedEffect
         delay(90)
         val s = study
-        if (result != null && s != null) result = s.preview(at) ?: result
-        else withContext(Dispatchers.IO) { MediaProbe.frame(context, screen.uri, at, maxSide = 1600) }?.let { picture = it; dark = RegionRemover.isBlank(it) }
+        try {
+            if (result != null && s != null) result = s.preview(at) ?: result
+            else withContext(Dispatchers.IO) { MediaProbe.frame(context, screen.uri, at, maxSide = 1600) }?.let { picture = it; dark = RegionRemover.isBlank(it) }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("AndroEdit", "Frame at $at", e) } catch (e: OutOfMemoryError) { app.message = "The phone ran out of memory. Try a smaller area." }
     }
 
     fun preview() {

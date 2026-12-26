@@ -304,7 +304,12 @@ fun VideoBox(uri: Uri, modifier: Modifier = Modifier) {
 fun <T> Follow(value: T, work: suspend (T) -> Unit) {
     val now by rememberUpdatedState(value)
     val run by rememberUpdatedState(work)
-    LaunchedEffect(Unit) { snapshotFlow { now }.collect { run(it) } }
+    LaunchedEffect(Unit) {
+        snapshotFlow { now }.collect {
+            // One preview that fails, for want of memory for instance, mustn't take the app down with it.
+            try { run(it) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("AndroEdit", "Preview", e) } catch (e: OutOfMemoryError) { android.util.Log.w("AndroEdit", "Preview", e) }
+        }
+    }
 }
 
 /** Sound and video stop when the app is left, and don't go on behind another one. */

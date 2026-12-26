@@ -106,6 +106,7 @@ fun LibraryScreen(app: AppModel, modifier: Modifier = Modifier) {
                         IconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, "Options for ${f.name}") }
                         DropdownMenu(menu, { menu = false }) {
                             if (f.kind == Gallery.Kind.VIDEO) DropdownMenuItem({ Text("Edit again") }, { menu = false; app.newProject(listOf(f.uri)) })
+                            if (f.kind == Gallery.Kind.IMAGE && !f.name.endsWith(".gif", true)) DropdownMenuItem({ Text("Edit") }, { menu = false; app.open(Screen.Photo(f.uri)) })
                             DropdownMenuItem({ Text("Share") }, { menu = false; share(context, f.uri, f.kind.mime) })
                             DropdownMenuItem({ Text("Rename") }, { menu = false; renaming = f })
                             DropdownMenuItem({ Text("Delete", color = Tone.alert) }, { menu = false; deleting = f })
