@@ -12,10 +12,13 @@ namespace mark {
 class Net {
  public:
   Net(); ~Net();
-  bool loadFiles(const char* param, const char* bin, int threads);
+  // `folder` holds the four parts of the model.
+  bool loadFiles(const char* folder, int threads);
 #ifdef __ANDROID__
-  bool loadAssets(AAssetManager* assets, const char* param, const char* bin, int threads);
+  bool loadAssets(AAssetManager* assets, const char* folder, int threads);
 #endif
+  // How many processor cores each picture may use from now on.
+  void setThreads(int threads);
   // Fills the pixels where `hole` is not zero. Pictures are interleaved Y U V, one byte each. Everything else is copied.
   bool fill(const uint8_t* yuv, int w, int h, const uint8_t* hole, uint8_t* out);
  private:

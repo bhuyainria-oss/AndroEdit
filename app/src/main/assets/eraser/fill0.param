@@ -1,0 +1,114 @@
+7767517
+112 121
+Input in0 0 1 in0
+Convolution convrelu_0 1 1 in0 e0 0=64 1=1 3=1 4=0 5=1 6=256 9=2 -23310=1,0.2
+ConvolutionDepthWise convdwrelu_0 1 1 e0 e0a 0=64 1=3 3=1 4=1 5=1 6=576 7=64 9=2 -23310=1,0.2
+Convolution convrelu_1 1 1 e0a s512 0=64 1=1 3=1 4=0 5=0 6=4096 9=2 -23310=1,0.2
+ConvolutionDepthWise convdwrelu_1 1 1 s512 d0a 0=64 1=3 3=1 4=1 5=1 6=576 7=64 9=2 -23310=1,0.2
+ConvolutionDepthWise convdw_187 1 1 d0a d0b 0=64 1=4 3=2 4=1 5=0 6=1024 7=64
+Convolution convrelu_2 1 1 d0b d0c 0=128 1=1 3=1 4=0 5=0 6=8192 9=2 -23310=1,0.2
+ConvolutionDepthWise convdwrelu_2 1 1 d0c d0d 0=128 1=3 3=1 4=1 5=1 6=1152 7=128 9=2 -23310=1,0.2
+Convolution convrelu_3 1 1 d0d s256 0=128 1=1 3=1 4=0 5=0 6=16384 9=2 -23310=1,0.2
+ConvolutionDepthWise convdwrelu_3 1 1 s256 d1a 0=128 1=3 3=1 4=1 5=1 6=1152 7=128 9=2 -23310=1,0.2
+ConvolutionDepthWise convdw_190 1 1 d1a d1b 0=128 1=4 3=2 4=1 5=0 6=2048 7=128
+Convolution convrelu_4 1 1 d1b d1c 0=256 1=1 3=1 4=0 5=0 6=32768 9=2 -23310=1,0.2
+ConvolutionDepthWise convdwrelu_4 1 1 d1c d1d 0=256 1=3 3=1 4=1 5=1 6=2304 7=256 9=2 -23310=1,0.2
+Convolution convrelu_5 1 1 d1d s128 0=256 1=1 3=1 4=0 5=0 6=65536 9=2 -23310=1,0.2
+ConvolutionDepthWise convdwrelu_5 1 1 s128 d2a 0=256 1=3 3=1 4=1 5=1 6=2304 7=256 9=2 -23310=1,0.2
+ConvolutionDepthWise convdw_193 1 1 d2a d2b 0=256 1=4 3=2 4=1 5=0 6=4096 7=256
+Convolution convrelu_6 1 1 d2b d2c 0=512 1=1 3=1 4=0 5=0 6=131072 9=2 -23310=1,0.2
+ConvolutionDepthWise convdwrelu_6 1 1 d2c d2d 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+Convolution convrelu_7 1 1 d2d s64 0=512 1=1 3=1 4=0 5=0 6=262144 9=2 -23310=1,0.2
+Split sp_s64 1 2 s64 s64_1 s64_2
+ConvolutionDepthWise convdwrelu_7 1 1 s64_1 d3a 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+ConvolutionDepthWise convdw_196 1 1 d3a d3b 0=512 1=4 3=2 4=1 5=0 6=8192 7=512
+Convolution convrelu_8 1 1 d3b d3c 0=512 1=1 3=1 4=0 5=0 6=262144 9=2 -23310=1,0.2
+ConvolutionDepthWise convdwrelu_8 1 1 d3c d3d 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+Convolution convrelu_9 1 1 d3d s32 0=512 1=1 3=1 4=0 5=0 6=262144 9=2 -23310=1,0.2
+Split sp_s32 1 2 s32 s32_1 s32_2
+ConvolutionDepthWise convdwrelu_9 1 1 s32_1 d4a 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+ConvolutionDepthWise convdw_199 1 1 d4a d4b 0=512 1=4 3=2 4=1 5=0 6=8192 7=512
+Convolution convrelu_10 1 1 d4b d4c 0=512 1=1 3=1 4=0 5=0 6=262144 9=2 -23310=1,0.2
+ConvolutionDepthWise convdwrelu_10 1 1 d4c d4d 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+Convolution convrelu_11 1 1 d4d s16 0=512 1=1 3=1 4=0 5=0 6=262144 9=2 -23310=1,0.2
+Split sp_s16 1 2 s16 s16_1 s16_2
+ConvolutionDepthWise convdwrelu_11 1 1 s16_1 d5a 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+ConvolutionDepthWise convdw_202 1 1 d5a d5b 0=512 1=4 3=2 4=1 5=0 6=8192 7=512
+Convolution convrelu_12 1 1 d5b d5c 0=512 1=1 3=1 4=0 5=0 6=262144 9=2 -23310=1,0.2
+ConvolutionDepthWise convdwrelu_12 1 1 d5c d5d 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+Convolution convrelu_13 1 1 d5d s8 0=512 1=1 3=1 4=0 5=0 6=262144 9=2 -23310=1,0.2
+Split sp_s8 1 2 s8 s8_1 s8_2
+ConvolutionDepthWise convdwrelu_13 1 1 s8_1 d6a 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+ConvolutionDepthWise convdw_205 1 1 d6a d6b 0=512 1=4 3=2 4=1 5=0 6=8192 7=512
+Convolution convrelu_14 1 1 d6b d6c 0=512 1=1 3=1 4=0 5=0 6=262144 9=2 -23310=1,0.2
+ConvolutionDepthWise convdwrelu_14 1 1 d6c d6d 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+Convolution convrelu_15 1 1 d6d s4 0=512 1=1 3=1 4=0 5=0 6=262144 9=2 -23310=1,0.2
+Split sp_s4 1 2 s4 s4_1 s4_2
+ConvolutionDepthWise convdwrelu_15 1 1 s4_1 m0 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+Convolution convrelu_16 1 1 m0 m1 0=512 1=1 3=1 4=0 5=0 6=262144 9=2 -23310=1,0.2
+ConvolutionDepthWise convdwrelu_16 1 1 m1 m2 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+Convolution convrelu_17 1 1 m2 m3 0=512 1=1 3=1 4=0 5=0 6=262144 9=2 -23310=1,0.2
+BinaryOp madd 2 1 m3 s4_2 m4 0=0
+ConvolutionDepthWise convdwrelu_17 1 1 m4 m5 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+Convolution convrelu_18 1 1 m5 x4 0=512 1=1 3=1 4=0 5=0 6=262144 9=2 -23310=1,0.2
+Split sp_x4 1 2 x4 x4_1 x4_2
+Convolution conv_98 1 1 x4_1 r4 0=3 1=1 3=1 4=0 5=1 6=1536
+ConvolutionDepthWise convdwrelu_18 1 1 x4_2 l8a 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+Convolution conv_99 1 1 l8a l8b 0=512 1=1 3=1 4=0 5=0 6=262144
+Padding pad_l8c 1 1 l8b l8c_p 0=1 1=1 2=1 3=1 4=0 5=0.0
+Interp int_l8c 1 1 l8c_p l8c_i 0=2 1=2.0 2=2.0
+Crop crop_l8c 1 1 l8c_i l8c -23309=2,2,2 -23310=2,-2,-2 -23311=2,1,2
+ReLU l8ra 1 1 l8c l8e 0=0.2
+BinaryOp l8sk 2 1 l8e s8_2 l8f 0=0
+ConvolutionDepthWise convdwrelu_19 1 1 l8f l8g 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+Convolution conv_100 1 1 l8g x8 0=512 1=1 3=1 4=0 5=0 6=262144 9=2 -23310=1,0.2
+Split sp_x8 1 2 x8 x8_1 x8_2
+Convolution conv_101 1 1 x8_1 l8t 0=3 1=1 3=1 4=0 5=1 6=1536
+Padding pad_l8u 1 1 r4 l8u_p 0=1 1=1 2=1 3=1 4=0 5=0.0
+Interp int_l8u 1 1 l8u_p l8u_i 0=2 1=2.0 2=2.0
+Crop crop_l8u 1 1 l8u_i l8u -23309=2,2,2 -23310=2,-2,-2 -23311=2,1,2
+BinaryOp l8rs 2 1 l8t l8u r8 0=0
+ConvolutionDepthWise convdwrelu_20 1 1 x8_2 l16a 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+Convolution conv_102 1 1 l16a l16b 0=512 1=1 3=1 4=0 5=0 6=262144
+Padding pad_l16c 1 1 l16b l16c_p 0=1 1=1 2=1 3=1 4=0 5=0.0
+Interp int_l16c 1 1 l16c_p l16c_i 0=2 1=2.0 2=2.0
+Crop crop_l16c 1 1 l16c_i l16c -23309=2,2,2 -23310=2,-2,-2 -23311=2,1,2
+ReLU l16ra 1 1 l16c l16e 0=0.2
+BinaryOp l16sk 2 1 l16e s16_2 l16f 0=0
+ConvolutionDepthWise convdwrelu_21 1 1 l16f l16g 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+Convolution conv_103 1 1 l16g x16 0=512 1=1 3=1 4=0 5=0 6=262144 9=2 -23310=1,0.2
+Split sp_x16 1 2 x16 x16_1 x16_2
+Convolution conv_104 1 1 x16_1 l16t 0=3 1=1 3=1 4=0 5=1 6=1536
+Padding pad_l16u 1 1 r8 l16u_p 0=1 1=1 2=1 3=1 4=0 5=0.0
+Interp int_l16u 1 1 l16u_p l16u_i 0=2 1=2.0 2=2.0
+Crop crop_l16u 1 1 l16u_i l16u -23309=2,2,2 -23310=2,-2,-2 -23311=2,1,2
+BinaryOp l16rs 2 1 l16t l16u r16 0=0
+ConvolutionDepthWise convdwrelu_22 1 1 x16_2 l32a 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+Convolution conv_105 1 1 l32a l32b 0=512 1=1 3=1 4=0 5=0 6=262144
+Padding pad_l32c 1 1 l32b l32c_p 0=1 1=1 2=1 3=1 4=0 5=0.0
+Interp int_l32c 1 1 l32c_p l32c_i 0=2 1=2.0 2=2.0
+Crop crop_l32c 1 1 l32c_i l32c -23309=2,2,2 -23310=2,-2,-2 -23311=2,1,2
+ReLU l32ra 1 1 l32c l32e 0=0.2
+BinaryOp l32sk 2 1 l32e s32_2 l32f 0=0
+ConvolutionDepthWise convdwrelu_23 1 1 l32f l32g 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+Convolution conv_106 1 1 l32g x32 0=512 1=1 3=1 4=0 5=0 6=262144 9=2 -23310=1,0.2
+Split sp_x32 1 2 x32 x32_1 x32_2
+Convolution conv_107 1 1 x32_1 l32t 0=3 1=1 3=1 4=0 5=1 6=1536
+Padding pad_l32u 1 1 r16 l32u_p 0=1 1=1 2=1 3=1 4=0 5=0.0
+Interp int_l32u 1 1 l32u_p l32u_i 0=2 1=2.0 2=2.0
+Crop crop_l32u 1 1 l32u_i l32u -23309=2,2,2 -23310=2,-2,-2 -23311=2,1,2
+BinaryOp l32rs 2 1 l32t l32u r32 0=0
+ConvolutionDepthWise convdwrelu_24 1 1 x32_2 l64a 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+Convolution conv_108 1 1 l64a l64b 0=512 1=1 3=1 4=0 5=0 6=262144
+Padding pad_l64c 1 1 l64b l64c_p 0=1 1=1 2=1 3=1 4=0 5=0.0
+Interp int_l64c 1 1 l64c_p l64c_i 0=2 1=2.0 2=2.0
+Crop crop_l64c 1 1 l64c_i l64c -23309=2,2,2 -23310=2,-2,-2 -23311=2,1,2
+ReLU l64ra 1 1 l64c l64e 0=0.2
+BinaryOp l64sk 2 1 l64e s64_2 l64f 0=0
+ConvolutionDepthWise convdwrelu_25 1 1 l64f l64g 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+Convolution conv_109 1 1 l64g x64 0=512 1=1 3=1 4=0 5=0 6=262144 9=2 -23310=1,0.2
+Convolution conv_110 1 1 x64 l64t 0=3 1=1 3=1 4=0 5=1 6=1536
+Padding pad_l64u 1 1 r32 l64u_p 0=1 1=1 2=1 3=1 4=0 5=0.0
+Interp int_l64u 1 1 l64u_p l64u_i 0=2 1=2.0 2=2.0
+Crop crop_l64u 1 1 l64u_i l64u -23309=2,2,2 -23310=2,-2,-2 -23311=2,1,2
+BinaryOp l64rs 2 1 l64t l64u r64 0=0

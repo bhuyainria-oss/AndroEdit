@@ -36,9 +36,15 @@ NATIVE(jlong, create)(JNIEnv* env, jobject, jint w, jint h, jbyteArray mask, jin
 
 NATIVE(void, destroy)(JNIEnv*, jobject, jlong handle) { delete reinterpret_cast<Engine*>(handle); }
 
-NATIVE(void, push)(JNIEnv* env, jobject, jlong handle, jobject i420, jboolean active, jobject guess) {
-  try { reinterpret_cast<Engine*>(handle)->push(ptr(env, i420), active, guess ? ptr(env, guess) : nullptr); }
+NATIVE(void, push)(JNIEnv* env, jobject, jlong handle, jobject i420, jboolean active) {
+  try { reinterpret_cast<Engine*>(handle)->push(ptr(env, i420), active); }
   catch (const std::exception& e) { raise(env, e.what()); }
+}
+
+// Lets the engine ask the finder for single filled-in frames. Both must outlive the engine.
+NATIVE(void, setGuesser)(JNIEnv*, jobject, jlong handle, jlong finder, jlong net, jint workers, jint every) {
+  auto* f = reinterpret_cast<mark::Finder*>(finder); auto* n = reinterpret_cast<mark::Net*>(net);
+  reinterpret_cast<Engine*>(handle)->setGuesser([f, n](const uint8_t* yuv, uint8_t* out) { return f->guess(n, yuv, out); }, workers, every);
 }
 
 NATIVE(void, finish)(JNIEnv*, jobject, jlong handle) { reinterpret_cast<Engine*>(handle)->finish(); }
@@ -115,10 +121,11 @@ NATIVE(void, pasteIn)(JNIEnv* env, jobject, jobject full, jint fw, jint fh, jobj
 
 NATIVE(jlong, netLoad)(JNIEnv* env, jobject, jobject assets, jint threads) {
   auto* n = new mark::Net();
-  if (n->loadAssets(AAssetManager_fromJava(env, assets), "eraser/migan.param", "eraser/migan.bin", threads)) return reinterpret_cast<jlong>(n);
+  if (n->loadAssets(AAssetManager_fromJava(env, assets), "eraser", threads)) return reinterpret_cast<jlong>(n);
   delete n;
   return 0;
 }
+NATIVE(void, netThreads)(JNIEnv*, jobject, jlong net, jint threads) { if (net) reinterpret_cast<mark::Net*>(net)->setThreads(threads); }
 NATIVE(void, netFree)(JNIEnv*, jobject, jlong net) { delete reinterpret_cast<mark::Net*>(net); }
 
 NATIVE(jlong, finderCreate)(JNIEnv* env, jobject, jint w, jint h, jbyteArray mask, jfloat scale) {

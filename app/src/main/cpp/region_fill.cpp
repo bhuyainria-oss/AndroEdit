@@ -5,7 +5,8 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
-#include <thread>
+
+#include "pool.h"
 
 namespace regionfill {
 namespace {
@@ -14,21 +15,23 @@ constexpr int kGrid = 8;        // spacing of motion nodes
 constexpr int kLevels = 4;      // pyramid levels for motion
 constexpr int kHalfWin = 7;     // half size of a motion window
 constexpr int kPatch = 3;       // half size of a synthesis patch
+float kSteady = 5.5f;           // how far the surroundings may drift before a frame is looked at afresh
 
 inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
+// Four large pieces whatever the phone, because what the texture search finds depends on where they meet.
 void parallelFor(int begin, int end, const std::function<void(int, int)>& body) {
-  int n = end - begin;
+  int n = end - begin, pieces = n < 8 ? 1 : 4;
   if (n <= 0) return;
-  int workers = std::min<int>(std::max(1u, std::thread::hardware_concurrency()), 4);
-  if (workers == 1 || n < workers * 2) { body(begin, end); return; }
-  std::vector<std::thread> pool;
-  for (int i = 0; i < workers; i++) {
-    int a = begin + int(int64_t(n) * i / workers), b = begin + int(int64_t(n) * (i + 1) / workers);
-    pool.emplace_back([&body, a, b] { body(a, b); });
-  }
-  for (auto& t : pool) t.join();
+  pool::Pool::get().run(pieces, [&](int i) { body(begin + int(int64_t(n) * i / pieces), begin + int(int64_t(n) * (i + 1) / pieces)); });
 }
+using pool::spread;
+
+// Four numbers at a time. Every phone processor and compiler this is built for has these.
+typedef float F4 __attribute__((vector_size(16)));
+inline F4 load4(const float* p) { F4 v; std::memcpy(&v, p, 16); return v; }
+inline void store4(float* p, F4 v) { std::memcpy(p, &v, 16); }
+inline float sum4(F4 v) { return v[0] + v[1] + v[2] + v[3]; }
 
 struct Plane {
   int w = 0, h = 0;
@@ -85,7 +88,8 @@ struct Flow {
 struct Frame {
   std::vector<uint8_t> px;  // interleaved Y U V
   std::vector<uint8_t> raw; // the I420 input, returned untouched outside the region
-  std::vector<uint8_t> guess; // the same picture with the region filled in by itself, if there is one
+  std::vector<uint8_t> guess; // the same picture with the region filled in by itself, once `state` says so
+  std::atomic<int> state{0};  // 0 = has none of its own, 1 = being made, 2 = ready, 3 = could not be made
   bool active = true;
   Flow toNext, toPrev;
 };
@@ -94,56 +98,93 @@ struct Frame {
 
 struct NodeResult { float dx = 0, dy = 0; bool ok = false; };
 
+constexpr int kSide = 2 * kHalfWin + 1, kRow = kSide + 1;  // windows are handled in rows of 16, the last one unused
+
+// A window of a plane as plain rows. Most lie inside and are read in place; the others are copied with the edge repeated.
+struct Patch {
+  const float* p; int step;
+  float copy[(kSide + 3) * (kSide + 6)];
+  Patch(const Plane& m, int x, int y, int w, int h) {
+    if (x >= 0 && y >= 0 && x + w <= m.w && y + h <= m.h) { p = &m.v[size_t(y) * m.w + x]; step = m.w; return; }
+    for (int j = 0; j < h; j++) {
+      const float* row = &m.v[size_t(std::clamp(y + j, 0, m.h - 1)) * m.w];
+      for (int i = 0; i < w; i++) copy[j * w + i] = row[std::clamp(x + i, 0, m.w - 1)];
+    }
+    p = copy; step = w;
+  }
+};
+
+inline int floorInt(float v) { int i = int(v); return float(i) > v ? i - 1 : i; }
+
+// Reads `rows` rows of n numbers (a multiple of four) at a position between the pixels.
+inline void readBetween(const Plane& m, float x, float y, int n, int rows, float* out, int outStep) {
+  int ix = floorInt(x), iy = floorInt(y); float fx = x - float(ix), fy = y - float(iy);
+  Patch q(m, ix, iy, n + 1, rows + 1);
+  F4 a = {fx, fx, fx, fx}, b = 1.f - a, c = {fy, fy, fy, fy}, d = 1.f - c;
+  for (int j = 0; j < rows; j++) {
+    const float *u = q.p + j * q.step, *v = u + q.step;
+    for (int i = 0; i < n; i += 4) store4(out + j * outStep + i, (load4(u + i) * b + load4(u + i + 1) * a) * d + (load4(v + i) * b + load4(v + i + 1) * a) * c);
+  }
+}
+
+// Which pixels of a window at (x, y) are usable: inside the given limits and marked valid. 1 or 0 for each.
+inline void usable(const Plane& valid, float x, float y, float lo, float hiX, float hiY, float* out) {
+  int X = floorInt(x + 0.5f), Y = floorInt(y + 0.5f);
+  Patch q(valid, X, Y, kRow, kSide);
+  float col[kRow]; for (int i = 0; i < kRow; i++) { float px = x + float(i); col[i] = i < kSide && px >= lo && px <= hiX ? 1.f : 0.f; }
+  for (int j = 0; j < kSide; j++) {
+    float py = y + float(j); float on = py >= lo && py <= hiY ? 1.f : 0.f; F4 r = {on, on, on, on};
+    for (int i = 0; i < kRow; i += 4) store4(out + j * kRow + i, load4(q.p + j * q.step + i) * load4(col + i) * r);
+  }
+}
+
 NodeResult trackNode(const Pyramid& a, const Pyramid& b, float x, float y, float ix, float iy) {
   NodeResult r;
   int levels = int(a.img.size());
   float scale0 = 1.f / float(1 << (levels - 1));
   float dx = ix * scale0, dy = iy * scale0;
   bool good = false;
+  constexpr int N = kSide * kRow;
+  alignas(16) float W[N], V[N], T[N], GX[N], GY[N], D[N], wide[(kSide + 2) * (kSide + 5)];
+  constexpr int WS = kSide + 5;
   for (int l = levels - 1; l >= 0; l--) {
     const Plane &A = a.img[l], &B = b.img[l], &VA = a.valid[l], &VB = b.valid[l];
     float s = 1.f / float(1 << l);
-    float cx = (x + 0.5f) * s - 0.5f, cy = (y + 0.5f) * s - 0.5f;
+    float cx = (x + 0.5f) * s - 0.5f - kHalfWin, cy = (y + 0.5f) * s - 0.5f - kHalfWin;  // the window's first corner
     good = false;
-    constexpr int side = 2 * kHalfWin + 1;
-    float T[side * side], GX[side * side], GY[side * side], W[side * side];
-    int cnt = 0;
-    for (int j = -kHalfWin, n = 0; j <= kHalfWin; j++)
-      for (int i = -kHalfWin; i <= kHalfWin; i++, n++) {
-        float px = cx + i, py = cy + j;
-        W[n] = 0;
-        if (px < 1 || py < 1 || px > A.w - 2 || py > A.h - 2) continue;
-        if (VA.nearest(px, py) < 0.5f) continue;
-        T[n] = A.sample(px, py);
-        GX[n] = 0.5f * (A.sample(px + 1, py) - A.sample(px - 1, py));
-        GY[n] = 0.5f * (A.sample(px, py + 1) - A.sample(px, py - 1));
-        W[n] = 1; cnt++;
-      }
-    if (cnt >= side * side / 4) {
-      float g11 = 0, g12 = 0, g22 = 0;
-      for (int n = 0; n < side * side; n++) if (W[n] != 0) { g11 += GX[n] * GX[n]; g12 += GX[n] * GY[n]; g22 += GY[n] * GY[n]; }
-      float gt = g11 + g22, gd = g11 * g22 - g12 * g12;
-      bool flat = 0.5f * (gt - std::sqrt(std::max(0.f, gt * gt - 4 * gd))) < 0.6f * float(cnt);
-      for (int it = 0; it < (flat ? 0 : 6); it++) {
-        float h11 = 0, h12 = 0, h22 = 0, b1 = 0, b2 = 0, ws = 0, mean = 0;
-        float D[side * side];
-        for (int j = -kHalfWin, n = 0; j <= kHalfWin; j++)
-          for (int i = -kHalfWin; i <= kHalfWin; i++, n++) {
-            D[n] = 1e9f;
-            if (W[n] == 0) continue;
-            float px = cx + i + dx, py = cy + j + dy;
-            if (px < 0 || py < 0 || px > B.w - 1.01f || py > B.h - 1.01f) continue;
-            if (VB.nearest(px, py) < 0.5f) continue;
-            D[n] = T[n] - B.sample(px, py); mean += D[n]; ws += 1;
-          }
-        if (ws < side * side / 4.f) break;
-        mean /= ws;  // ignores a brightness offset between the frames
-        for (int n = 0; n < side * side; n++) {
-          if (D[n] > 1e8f) continue;
-          float d = D[n] - mean, w = 1.f / (1.f + d * d * 0.004f);
-          h11 += w * GX[n] * GX[n]; h12 += w * GX[n] * GY[n]; h22 += w * GY[n] * GY[n];
-          b1 += w * GX[n] * d; b2 += w * GY[n] * d;
+    usable(VA, cx, cy, 1, float(A.w - 2), float(A.h - 2), W);
+    F4 cnt4 = {}; for (int n = 0; n < N; n += 4) cnt4 += load4(W + n);
+    float cnt = sum4(cnt4);
+    if (cnt >= float(kSide * kSide / 4)) {
+      readBetween(A, cx - 1, cy - 1, WS, kSide + 2, wide, WS);
+      F4 g11 = {}, g12 = {}, g22 = {};
+      for (int j = 0; j < kSide; j++) {
+        const float* m = wide + (j + 1) * WS + 1;
+        for (int i = 0; i < kRow; i += 4) {
+          int n = j * kRow + i; F4 w = load4(W + n);
+          F4 gx = 0.5f * (load4(m + i + 1) - load4(m + i - 1)) * w, gy = 0.5f * (load4(m + i + WS) - load4(m + i - WS)) * w;
+          store4(T + n, load4(m + i)); store4(GX + n, gx); store4(GY + n, gy);
+          g11 += gx * gx; g12 += gx * gy; g22 += gy * gy;
         }
+      }
+      float G11 = sum4(g11), G12 = sum4(g12), G22 = sum4(g22), gt = G11 + G22, gd = G11 * G22 - G12 * G12;
+      bool flat = 0.5f * (gt - std::sqrt(std::max(0.f, gt * gt - 4 * gd))) < 0.6f * cnt;
+      for (int it = 0; it < (flat ? 0 : 6); it++) {
+        float bx = cx + dx, by = cy + dy;
+        if (!(std::fabs(bx) < 1e5f && std::fabs(by) < 1e5f)) break;
+        usable(VB, bx, by, 0, float(B.w) - 1.01f, float(B.h) - 1.01f, V);
+        readBetween(B, bx, by, kRow, kSide, D, kRow);
+        F4 ws4 = {}, mean4 = {};
+        for (int n = 0; n < N; n += 4) { F4 v = load4(V + n) * load4(W + n), d = load4(T + n) - load4(D + n); store4(V + n, v); store4(D + n, d); ws4 += v; mean4 += v * d; }
+        float ws = sum4(ws4);
+        if (ws < float(kSide * kSide) / 4.f) break;
+        float mean = sum4(mean4) / ws;  // ignores a brightness offset between the frames
+        F4 m = {mean, mean, mean, mean}, a11 = {}, a12 = {}, a22 = {}, c1 = {}, c2 = {};
+        for (int n = 0; n < N; n += 4) {
+          F4 d = load4(D + n) - m, w = load4(V + n) / (1.f + d * d * 0.004f), gx = load4(GX + n), gy = load4(GY + n), wx = w * gx, wy = w * gy;
+          a11 += wx * gx; a12 += wx * gy; a22 += wy * gy; c1 += wx * d; c2 += wy * d;
+        }
+        float h11 = sum4(a11), h12 = sum4(a12), h22 = sum4(a22), b1 = sum4(c1), b2 = sum4(c2);
         float tr = h11 + h22, det = h11 * h22 - h12 * h12;
         float minEig = 0.5f * (tr - std::sqrt(std::max(0.f, tr * tr - 4 * det)));
         if (minEig < 2.5f * ws * 0.25f) break;
@@ -371,23 +412,30 @@ void synthesise(Image3& full, const std::vector<uint8_t>& hole, const std::vecto
 
     std::vector<int> nn(total, -1);
     std::vector<float> cost(total, 1e30f);
-    auto dist = [&](int x, int y, int src, float best) {
-      int sx = src % w, sy = src / w;
-      float s = 0; int cnt = 0;
-      for (int j = -kPatch; j <= kPatch; j++) {
-        int ty = y + j;
-        if (ty < 0 || ty >= h) continue;
-        for (int i = -kPatch; i <= kPatch; i++) {
-          int tx = x + i;
-          if (tx < 0 || tx >= w) continue;
-          const float *a = img.at(tx, ty), *b = img.at(sx + i, sy + j);
-          float d0 = a[0] - b[0], d1 = a[1] - b[1], d2 = a[2] - b[2];
-          float k = lv.hole[size_t(ty) * w + tx] ? 1.f : 2.5f;
-          s += k * (d0 * d0 + d1 * d1 + d2 * d2); cnt++;
-        }
+    // The patch around one pixel, laid out once and then held against many candidates.
+    struct Target { float v[7 * 21], k[7 * 21]; int cnt; };
+    static_assert(kPatch == 3);
+    auto lift = [&](int x, int y, Target& t) {
+      t.cnt = 0;
+      for (int j = -kPatch, n = 0; j <= kPatch; j++) for (int i = -kPatch; i <= kPatch; i++, n += 3) {
+        int tx = x + i, ty = y + j;
+        if (tx < 0 || ty < 0 || tx >= w || ty >= h) { for (int c = 0; c < 3; c++) t.v[n + c] = t.k[n + c] = 0; continue; }
+        const float* a = img.at(tx, ty); float k = lv.hole[size_t(ty) * w + tx] ? 1.f : 2.5f;
+        for (int c = 0; c < 3; c++) { t.v[n + c] = a[c]; t.k[n + c] = k; }
+        t.cnt++;
+      }
+    };
+    auto dist = [&](const Target& t, int src, float best) {
+      const float* b = img.at(src % w - kPatch, src / w - kPatch);
+      float s = 0;
+      for (int j = 0; j < 7; j++, b += size_t(w) * 3) {
+        const float *v = t.v + j * 21, *k = t.k + j * 21; F4 r = {};
+        for (int i = 0; i < 20; i += 4) { F4 d = load4(v + i) - load4(b + i); r += load4(k + i) * d * d; }
+        float d = v[20] - b[20];
+        s += sum4(r) + k[20] * d * d;
         if (s > best * 49.f) return 1e30f;
       }
-      return s / cnt;
+      return s / float(t.cnt);
     };
     Rng seedRng(uint32_t(L + 7));
     for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
@@ -416,7 +464,7 @@ void synthesise(Image3& full, const std::vector<uint8_t>& hole, const std::vecto
       parallelFor(0, h, [&](int y0, int y1) {
         for (int y = y0; y < y1; y++) for (int x = 0; x < w; x++) {
           size_t i = size_t(y) * w + x;
-          if (need[i]) cost[i] = dist(x, y, nn[i], 1e30f);
+          if (need[i]) { Target tgt; lift(x, y, tgt); cost[i] = dist(tgt, nn[i], 1e30f); }
         }
       });
       for (int pass = 0; pass < 2; pass++) {
@@ -428,11 +476,12 @@ void synthesise(Image3& full, const std::vector<uint8_t>& hole, const std::vecto
             size_t i = size_t(y) * w + x;
             if (!need[i]) continue;
             int step = rev ? 1 : -1;
+            Target tgt; lift(x, y, tgt);
             auto consider = [&](int cx, int cy) {
               if (cx < 0 || cy < 0 || cx >= w || cy >= h) return;
               int c = cy * w + cx;
               if (!srcOk[size_t(c)] || c == nn[i]) return;
-              float d = dist(x, y, c, cost[i]);
+              float d = dist(tgt, c, cost[i]);
               if (d < cost[i]) { cost[i] = d; nn[i] = c; }
             };
             int nx = x + step, ny = y + step;
@@ -504,8 +553,21 @@ struct Engine::Impl {
   std::vector<uint8_t> sourceIdle;
   std::vector<int> fill;         // indices of the pixels to replace
   std::vector<int> slot;         // pixel index -> position in `fill`, or -1
-  std::deque<std::unique_ptr<Frame>> frames;
+  std::deque<std::shared_ptr<Frame>> frames;
   int first = 0;                 // absolute index of frames.front()
+  // What the frame being finished may look at. New frames can arrive in the meantime without disturbing it.
+  std::vector<std::shared_ptr<Frame>> view;
+  int viewFirst = 0, viewLast = -1;
+
+  // Filling in single frames runs beside everything else.
+  Guesser guesser; int pace = 1;
+  std::vector<std::thread> helpers;
+  std::deque<std::shared_ptr<Frame>> todo;
+  std::mutex lock;
+  std::condition_variable more, made;
+  bool closing = false;
+  std::vector<std::shared_ptr<Frame>> sinceKey;  // the last frame that got its own picture, and those after it
+  std::vector<int> ring;                          // pixels around the region, thinned out
   int nextOut = 0, pushed = 0;
   bool finished = false;
   Pyramid lastPyr;
@@ -537,7 +599,68 @@ struct Engine::Impl {
     }
   }
 
-  Frame& frame(int abs) { return *frames[size_t(abs - first)]; }
+  Frame& frame(int abs) { return *view[size_t(abs - viewFirst)]; }
+
+  ~Impl() {
+    { std::lock_guard<std::mutex> l(lock); closing = true; }
+    more.notify_all();
+    for (auto& t : helpers) t.join();
+  }
+
+  void setGuesser(Guesser g, int workers, int every) {
+    guesser = std::move(g); pace = std::max(1, every);
+    std::vector<int> sum((size_t(w) + 1) * (h + 1), 0);
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { size_t o = size_t(y + 1) * (w + 1) + x + 1; sum[o] = sum[o - 1] + sum[o - w - 1] - sum[o - w - 2] + (slot[size_t(y) * w + x] >= 0); }
+    for (int y = 1; y < h - 1; y += 3) for (int x = 1; x < w - 1; x += 3) {
+      if (!source[size_t(y) * w + x]) continue;
+      int x0 = std::max(0, x - 14), y0 = std::max(0, y - 14), x1 = std::min(w, x + 15), y1 = std::min(h, y + 15);
+      if (sum[size_t(y1) * (w + 1) + x1] - sum[size_t(y0) * (w + 1) + x1] - sum[size_t(y1) * (w + 1) + x0] + sum[size_t(y0) * (w + 1) + x0] > 0) ring.push_back(y * w + x);
+    }
+    for (int i = 0; i < std::max(1, workers); i++) helpers.emplace_back([this] {
+      for (;;) {
+        std::shared_ptr<Frame> f;
+        { std::unique_lock<std::mutex> l(lock); more.wait(l, [&] { return closing || !todo.empty(); }); if (closing) return; f = todo.front(); todo.pop_front(); }
+        std::vector<uint8_t> out(size_t(w) * h * 3); bool ok = false;
+        try { ok = guesser(f->px.data(), out.data()); } catch (...) {}
+        { std::lock_guard<std::mutex> l(lock); if (ok) { f->guess = std::move(out); guided = true; } f->state = ok ? 2 : 3; }
+        made.notify_all();
+      }
+    });
+  }
+
+  // Whether the surroundings of the region still look as they did in the last frame with its own picture, once the motion
+  // since then is taken out. If so, that picture still holds.
+  bool steady() {
+    if (sinceKey.empty() || ring.size() < 24) return false;
+    const Frame& key = *sinceKey.front(); const Frame& now = *sinceKey.back();
+    for (size_t k = 1; k < sinceKey.size(); k++) if (sinceKey[k]->toPrev.cut) return false;
+    constexpr int kCell = 24; int cw = w / kCell + 1; size_t cells = size_t(cw) * (h / kCell + 1);
+    std::vector<float> off(cells, 0), n(cells, 0);
+    for (int i : ring) {
+      float x = float(i % w), y = float(i / w), dx, dy;
+      for (size_t k = sinceKey.size() - 1; k > 0; k--) { sinceKey[k]->toPrev.sample(x, y, dx, dy); x += dx; y += dy; }
+      size_t c = size_t(i / w / kCell) * cw + i % w / kCell;
+      if (x < 1 || y < 1 || x > w - 2 || y > h - 2 || !source[size_t(int(y)) * w + int(x)]) { off[c] += 6; n[c]++; continue; }
+      float s[3]; sampleU8(key.px.data(), w, h, x, y, s); const uint8_t* q = &now.px[size_t(i) * 3];
+      off[c] += std::fabs(s[0] - q[0]) + 0.7f * (std::fabs(s[1] - q[1]) + std::fabs(s[2] - q[2])); n[c]++;
+    }
+    for (size_t c = 0; c < cells; c++) if (n[c] >= 6 && off[c] / n[c] > kSteady) return false;
+    return true;
+  }
+
+  // Decides whether the newest frame needs a picture of its own.
+  void consider(const std::shared_ptr<Frame>& f, bool must) {
+    if (!guesser) return;
+    if (!f->active) { sinceKey.clear(); return; }
+    if (f->state != 0) return;
+    if (!must) sinceKey.push_back(f);
+    int age = int(sinceKey.size()) - 1;
+    if (!must && sinceKey.front()->state != 0 && (age < pace || (age < 8 * pace && age <= 10 && steady()))) return;
+    f->state = 1; sinceKey.assign(1, f); keys++;
+    { std::lock_guard<std::mutex> l(lock); todo.push_back(f); }
+    more.notify_one();
+  }
+  int keys = 0;
 
   Pyramid buildPyramid(const Frame& f) {
     Pyramid p;
@@ -552,12 +675,11 @@ struct Engine::Impl {
     return p;
   }
 
-  bool guided = false;
+  std::atomic<bool> guided{false};
 
-  void push(const uint8_t* i420, bool active, const uint8_t* guess = nullptr) {
-    auto f = std::make_unique<Frame>();
+  void push(const uint8_t* i420, bool active) {
+    auto f = std::make_shared<Frame>();
     f->active = active;
-    if (guess) { f->guess.assign(guess, guess + size_t(w) * h * 3); guided = true; }
     f->raw.assign(i420, i420 + size_t(w) * h * 3 / 2);
     f->px.resize(size_t(w) * h * 3);
     int cw = w / 2, ch = h / 2;
@@ -568,20 +690,32 @@ struct Engine::Impl {
       o[0] = Y[size_t(y) * w + x]; o[1] = U[c]; o[2] = V[c];
     }
     Pyramid pyr = buildPyramid(*f);
-    if (!frames.empty()) {
-      Frame& prev = *frames.back();
+    std::shared_ptr<Frame> before;
+    { std::lock_guard<std::mutex> l(lock); if (!frames.empty()) before = frames.back(); }
+    if (before) {
+      Frame& prev = *before;
       estimate(lastPyr, pyr, prev.toNext, f->toPrev);
       if (isCut(prev, *f, prev.toNext)) prev.toNext.cut = f->toPrev.cut = true;
     }
     lastPyr = std::move(pyr);
+    consider(f, false);
+    std::lock_guard<std::mutex> l(lock);
     frames.push_back(std::move(f));
     pushed++;
+  }
+
+  void finish() {
+    std::shared_ptr<Frame> last;
+    { std::lock_guard<std::mutex> l(lock); if (!frames.empty()) last = frames.back(); }
+    if (last) consider(last, true);
+    std::lock_guard<std::mutex> l(lock);
+    finished = true;
   }
 
   void estimate(const Pyramid& a, const Pyramid& b, Flow& fwd, Flow& bwd) {
     int gw = (w + kGrid - 1) / kGrid + 1, gh = (h + kGrid - 1) / kGrid + 1;
     std::vector<NodeResult> f(size_t(gw) * gh), r(size_t(gw) * gh);
-    parallelFor(0, gh, [&](int y0, int y1) {
+    spread(0, gh, [&](int y0, int y1) {
       for (int gy = y0; gy < y1; gy++) for (int gx = 0; gx < gw; gx++) {
         float x = std::min(float(gx * kGrid), float(w - 1)), y = std::min(float(gy * kGrid), float(h - 1));
         NodeResult p = trackNode(a, b, x, y, 0, 0);
@@ -626,9 +760,8 @@ struct Engine::Impl {
 
   bool trace(int t, int px, int py, int dir, Src& out, int& steps) {
     float x = float(px), y = float(py);
-    int last = first + int(frames.size()) - 1;
     for (int k = t, n = 1; n <= window; n++) {
-      if (dir > 0 ? k >= last : k <= first) return false;
+      if (dir > 0 ? k >= viewLast : k <= viewFirst) return false;
       const Flow& f = dir > 0 ? frame(k).toNext : frame(k).toPrev;
       if (f.cut) return false;
       float dx, dy; f.sample(x, y, dx, dy);
@@ -703,7 +836,7 @@ struct Engine::Impl {
     auto differs = [](const float* u, const float* v) {
       return std::fabs(u[0] - v[0]) + 0.7f * (std::fabs(u[1] - v[1]) + std::fabs(u[2] - v[2])) > 48.f;
     };
-    parallelFor(0, int(n), [&](int a, int b) {
+    spread(0, int(n), [&](int a, int b) {
       for (int p = a; p < b; p++) {
         int i = fill[size_t(p)], x = i % w, y = i / w;
         const Src& s = src[size_t(p)];
@@ -778,13 +911,13 @@ struct Engine::Impl {
   // The filled-in picture for a frame. Frames without one of their own borrow it from the frames on either side.
   bool guessFor(int t, std::vector<uint8_t>& out) {
     Frame& f = frame(t);
-    if (!f.guess.empty()) { out = f.guess; return true; }
-    int last = first + int(frames.size()) - 1, reach = 12, ends[2] = {-1, -1};
+    if (f.state == 2) { out = f.guess; return true; }
+    int reach = 12, ends[2] = {-1, -1};
     for (int side = 0; side < 2; side++) for (int k = t, d = side ? 1 : -1, n = 0; n < reach; n++) {
-      if (d > 0 ? k >= last : k <= first) break;
+      if (d > 0 ? k >= viewLast : k <= viewFirst) break;
       if ((d > 0 ? frame(k).toNext : frame(k).toPrev).cut) break;
       k += d;
-      if (!frame(k).guess.empty()) { ends[side] = k; break; }
+      if (frame(k).state == 2) { ends[side] = k; break; }
     }
     if (ends[0] < 0 && ends[1] < 0) return false;
     out = f.px;
@@ -794,7 +927,7 @@ struct Engine::Impl {
       if (ends[side] < 0) continue;
       got[side].assign(n * 3, 0); off[side].assign(n, 1e6f);
       int e = ends[side], d = side ? 1 : -1; const uint8_t* g = frame(e).guess.data();
-      parallelFor(0, int(n), [&](int a, int b) {
+      spread(0, int(n), [&](int a, int b) {
         for (int p = a; p < b; p++) {
           float x = float(fill[size_t(p)] % w), y = float(fill[size_t(p)] / w);
           for (int k = t; k != e; k += d) { float dx, dy; (d > 0 ? frame(k).toNext : frame(k).toPrev).sample(x, y, dx, dy); x += dx; y += dy; }
@@ -822,7 +955,7 @@ struct Engine::Impl {
     size_t n = fill.size();
     std::vector<Src> src(n), found(n);
     std::vector<uint8_t> sure(size_t(w) * h, 0);
-    parallelFor(0, int(n), [&](int a, int b) {
+    spread(0, int(n), [&](int a, int b) {
       for (int p = a; p < b; p++) {
         int i = fill[size_t(p)], x = i % w, y = i / w;
         Src s1, s2; int n1 = 0, n2 = 0;
@@ -855,7 +988,7 @@ struct Engine::Impl {
     if (!lastOut.empty() && !f.toPrev.cut) {
       // Leans on the frame before wherever that still fits, which keeps the fill from shimmering.
       std::vector<float> old(n * 3), miss(size_t(w) * h, -1);
-      parallelFor(0, int(n), [&](int a, int b) {
+      spread(0, int(n), [&](int a, int b) {
         for (int p = a; p < b; p++) {
           int x = fill[size_t(p)] % w, y = fill[size_t(p)] / w; float dx, dy; f.toPrev.sample(float(x), float(y), dx, dy);
           sampleU8(lastOut.data(), w, h, float(x) + dx, float(y) + dy, &old[size_t(p) * 3]);
@@ -863,7 +996,7 @@ struct Engine::Impl {
           miss[size_t(fill[size_t(p)])] = e;
         }
       });
-      parallelFor(0, int(n), [&](int a, int b) {
+      spread(0, int(n), [&](int a, int b) {
         for (int p = a; p < b; p++) {
           int x = fill[size_t(p)] % w, y = fill[size_t(p)] / w; float e = 0, cnt = 0;
           for (int j = -3; j <= 3; j++) for (int k = -3; k <= 3; k++) { int X = x + k, Y = y + j; if (X < 0 || Y < 0 || X >= w || Y >= h) continue; float m = miss[size_t(Y) * w + X]; if (m >= 0) { e += m; cnt++; } }
@@ -882,14 +1015,14 @@ struct Engine::Impl {
       std::vector<uint8_t> g;
       if (guessFor(t, g)) { renderGuided(t, g, dst); return; }
     }
-    if (t > 0 && t > first) advanceMap(f.toPrev);
+    if (t > 0 && t > viewFirst) advanceMap(f.toPrev);
     if (!f.active || fill.empty()) { lastOut.clear(); return; }
 
     size_t n = fill.size();
     std::vector<Src> src(n), alt(n);
     std::vector<uint8_t> state(n, 0);  // 1 = recovered, 2 = carried synthesis
     std::vector<float> mix(n, 0);
-    parallelFor(0, int(n), [&](int a, int b) {
+    spread(0, int(n), [&](int a, int b) {
       for (int p = a; p < b; p++) {
         int x = fill[size_t(p)] % w, y = fill[size_t(p)] / w;
         Src s1, s2; int n1 = 0, n2 = 0;
@@ -981,9 +1114,22 @@ struct Engine::Impl {
   }
 
   bool pop(uint8_t* dst) {
-    if (nextOut >= pushed) return false;
-    if (!finished && pushed - nextOut <= window) return false;
-    render(nextOut, dst);
+    int t = nextOut;
+    {
+      std::unique_lock<std::mutex> l(lock);
+      if (t >= pushed || (!finished && pushed - t <= window)) return false;
+      viewFirst = first; viewLast = std::min(pushed - 1, t + window);
+      view.assign(frames.begin(), frames.begin() + (viewLast - viewFirst + 1));
+      // The nearest picture from here on is the one that will be used.
+      for (int k = t; k <= std::min(viewLast, t + 12); k++) {
+        Frame& f = frame(k);
+        if (f.state == 1) made.wait(l, [&] { return f.state != 1; });
+        if (f.state == 2 || (k < viewLast && f.toNext.cut)) break;
+      }
+    }
+    render(t, dst);
+    view.clear();
+    std::lock_guard<std::mutex> l(lock);
     nextOut++;
     while (first < nextOut - window && int(frames.size()) > 1) { frames.pop_front(); first++; }
     return true;
@@ -992,11 +1138,13 @@ struct Engine::Impl {
 
 Engine::Engine(int width, int height, const uint8_t* mask, int window) : impl_(new Impl(width, height, mask, window)) {}
 Engine::~Engine() = default;
-void Engine::push(const uint8_t* i420, bool active, const uint8_t* guess) { impl_->push(i420, active, guess); }
-void Engine::finish() { impl_->finished = true; }
+void Engine::setGuesser(Guesser guesser, int workers, int every) { impl_->setGuesser(std::move(guesser), workers, every); }
+void Engine::push(const uint8_t* i420, bool active) { impl_->push(i420, active); }
+void Engine::finish() { impl_->finish(); }
 bool Engine::pop(uint8_t* i420) { return impl_->pop(i420); }
 Stats Engine::stats() const {
   Stats s = impl_->st;
+  s.guesses = impl_->keys;
   s.revealed = impl_->activeFrames ? float(impl_->revealedSum / impl_->activeFrames) : 0.f;
   return s;
 }
@@ -1030,5 +1178,6 @@ void refill(const uint8_t* yuv, int w, int h, const uint8_t* hole, uint8_t* out,
   synthesise(img, need, banned, from);
   for (size_t i = 0; i < n; i++) for (int c = 0; c < 3; c++) out[i * 3 + c] = need[i] ? toU8(img.v[i * 3 + c]) : yuv[i * 3 + c];
 }
+
 
 }  // namespace regionfill

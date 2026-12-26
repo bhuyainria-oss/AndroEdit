@@ -1,0 +1,19 @@
+7767517
+17 17
+Input in_x 0 1 x
+Input in_s 0 1 s
+Input in_r 0 1 r
+ConvolutionDepthWise convdwrelu_26 1 1 x l128a 0=512 1=3 3=1 4=1 5=1 6=4608 7=512 9=2 -23310=1,0.2
+Convolution conv_111 1 1 l128a l128b 0=256 1=1 3=1 4=0 5=0 6=131072
+Padding pad_l128c 1 1 l128b l128c_p 0=1 1=1 2=1 3=1 4=0 5=0.0
+Interp int_l128c 1 1 l128c_p l128c_i 0=2 1=2.0 2=2.0
+Crop crop_l128c 1 1 l128c_i l128c -23309=2,2,2 -23310=2,-2,-2 -23311=2,1,2
+ReLU l128ra 1 1 l128c l128e 0=0.2
+BinaryOp l128sk 2 1 l128e s l128f 0=0
+ConvolutionDepthWise convdwrelu_27 1 1 l128f l128g 0=256 1=3 3=1 4=1 5=1 6=2304 7=256 9=2 -23310=1,0.2
+Convolution conv_112 1 1 l128g xo 0=256 1=1 3=1 4=0 5=0 6=65536 9=2 -23310=1,0.2
+Convolution conv_113 1 1 xo l128t 0=3 1=1 3=1 4=0 5=1 6=768
+Padding pad_l128u 1 1 r l128u_p 0=1 1=1 2=1 3=1 4=0 5=0.0
+Interp int_l128u 1 1 l128u_p l128u_i 0=2 1=2.0 2=2.0
+Crop crop_l128u 1 1 l128u_i l128u -23309=2,2,2 -23310=2,-2,-2 -23311=2,1,2
+BinaryOp l128rs 2 1 l128t l128u ro 0=0

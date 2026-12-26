@@ -5,9 +5,10 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
-#include <thread>
+#include <string>
 
 #include "net.h"
+#include "pool.h"
 
 namespace mark {
 namespace {
@@ -15,13 +16,7 @@ namespace {
 inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 inline uint8_t toU8(float v) { return uint8_t(clampf(v + 0.5f, 0, 255)); }
 
-void parallelFor(int n, const std::function<void(int, int)>& body) {
-  int workers = std::clamp(int(std::thread::hardware_concurrency()), 1, 8);
-  if (workers == 1 || n < workers * 2) { body(0, n); return; }
-  std::vector<std::thread> pool;
-  for (int i = 0; i < workers; i++) pool.emplace_back(body, int(int64_t(n) * i / workers), int(int64_t(n) * (i + 1) / workers));
-  for (auto& t : pool) t.join();
-}
+void parallelFor(int n, const std::function<void(int, int)>& body) { pool::spread(0, n, body); }
 
 float medianOf(std::vector<float>& v) {
   if (v.empty()) return 0;
@@ -36,22 +31,26 @@ float quantile(std::vector<float> v, float q) {
   return *m;
 }
 
-// Median of a square around each pixel, with a histogram that slides along each row (Huang).
-void medianBlur(const uint8_t* src, int step, int w, int h, int radius, uint8_t* dst) {
-  parallelFor(h, [&](int y0, int y1) {
+// Median of a square around each pixel of an area, with a histogram that slides along each row (Huang).
+// Wide squares look at every other row and column, which hardly moves the median and costs a quarter.
+void medianBlur(const uint8_t* src, int step, int w, int h, int radius, int ax0, int ay0, int ax1, int ay1, uint8_t* dst) {
+  const int gap = radius >= 12 ? 2 : 1;
+  parallelFor(ay1 - ay0, [&](int from, int to) {
     int hist[256];
-    for (int y = y0; y < y1; y++) {
+    for (int y = ay0 + from; y < ay0 + to; y++) {
       std::memset(hist, 0, sizeof hist);
-      int ya = std::max(0, y - radius), yb = std::min(h - 1, y + radius), count = 0;
-      auto column = [&](int x, int d) { for (int j = ya; j <= yb; j++) hist[src[(size_t(j) * w + x) * step]] += d; count += d * (yb - ya + 1); };
-      for (int x = 0; x <= std::min(radius, w - 1); x++) column(x, 1);
+      int ya = std::max(0, y - radius), yb = std::min(h - 1, y + radius), rows = (yb - ya) / gap + 1, count = 0;
+      const size_t down = size_t(w) * size_t(step) * size_t(gap);
       int m = 0, below = 0;  // `below` pixels are darker than m
-      for (int x = 0; x < w; x++) {
-        if (x > 0) {
-          auto shift = [&](int cx, int d) { for (int j = ya; j <= yb; j++) { int v = src[(size_t(j) * w + cx) * step]; hist[v] += d; if (v < m) below += d; } count += d * (yb - ya + 1); };
-          if (x + radius < w) shift(x + radius, 1);
-          if (x - radius - 1 >= 0) shift(x - radius - 1, -1);
-        }
+      auto column = [&](int x, int d) {
+        if (x % gap) return;
+        const uint8_t* p = src + (size_t(ya) * w + x) * step;
+        for (int j = 0; j < rows; j++, p += down) { int v = *p; hist[v] += d; below += v < m ? d : 0; }
+        count += d * rows;
+      };
+      for (int x = std::max(0, ax0 - radius); x <= std::min(ax0 + radius, w - 1); x++) column(x, 1);
+      for (int x = ax0; x < ax1; x++) {
+        if (x > ax0) { if (x + radius < w) column(x + radius, 1); if (x - radius - 1 >= 0) column(x - radius - 1, -1); }
         int half = count / 2;
         while (below > half) { m--; below -= hist[m]; }
         while (below + hist[m] <= half) { below += hist[m]; m++; }
@@ -120,22 +119,78 @@ void toYuv444(const uint8_t* i420, int w, int h, uint8_t* out) {
 
 constexpr int kNet = 512;
 
-struct Net::Impl { ncnn::Net net; bool ready = false; };
+// The model comes in four parts. The first sees the whole picture and ends at an eighth of its size. The other three add
+// the detail back, each at twice the size of the one before, and only have to do so around the hole.
+struct Net::Impl { ncnn::Net part[4]; bool ready = false; };
 Net::Net() : impl_(new Impl) {}
 Net::~Net() = default;
 
 static void options(ncnn::Net& n, int threads) { n.opt.num_threads = threads; n.opt.use_vulkan_compute = false; }
 
-bool Net::loadFiles(const char* param, const char* bin, int threads) {
-  options(impl_->net, threads);
-  return impl_->ready = impl_->net.load_param(param) == 0 && impl_->net.load_model(bin) == 0;
+bool Net::loadFiles(const char* folder, int threads) {
+  impl_->ready = true;
+  for (int i = 0; i < 4; i++) {
+    ncnn::Net& n = impl_->part[i]; options(n, threads);
+    std::string base = std::string(folder) + "/fill" + char('0' + i);
+    impl_->ready = impl_->ready && n.load_param((base + ".param").c_str()) == 0 && n.load_model((base + ".bin").c_str()) == 0;
+  }
+  return impl_->ready;
 }
 #ifdef __ANDROID__
-bool Net::loadAssets(AAssetManager* a, const char* param, const char* bin, int threads) {
-  options(impl_->net, threads);
-  return impl_->ready = impl_->net.load_param(a, param) == 0 && impl_->net.load_model(a, bin) == 0;
+bool Net::loadAssets(AAssetManager* a, const char* folder, int threads) {
+  impl_->ready = true;
+  for (int i = 0; i < 4; i++) {
+    ncnn::Net& n = impl_->part[i]; options(n, threads);
+    std::string base = std::string(folder) + "/fill" + char('0' + i);
+    impl_->ready = impl_->ready && n.load_param(a, (base + ".param").c_str()) == 0 && n.load_model(a, (base + ".bin").c_str()) == 0;
+  }
+  return impl_->ready;
 }
 #endif
+
+namespace {
+struct Box { int x0, y0, x1, y1; };
+// What a part needs at half the size to get `b` right: its own filters reach a little past the edge.
+Box half(const Box& b, int w, int h) {
+  return {std::max(0, b.x0 / 2 - 3), std::max(0, b.y0 / 2 - 3), std::min(w, (b.x1 + 1) / 2 + 3), std::min(h, (b.y1 + 1) / 2 + 3)};
+}
+// Cuts `want` out of a picture that covers `have`.
+ncnn::Mat cut(const ncnn::Mat& m, const Box& have, const Box& want, const ncnn::Option& opt) {
+  ncnn::Mat out;
+  ncnn::copy_cut_border(m, out, want.y0 - have.y0, have.y1 - want.y1, want.x0 - have.x0, have.x1 - want.x1, opt);
+  return out;
+}
+}  // namespace
+
+// Runs the whole model. `at` is the area that counts; the answer covers `got`, which holds at least that.
+static bool run(ncnn::Net* part, const ncnn::Mat& in, const Box& at, ncnn::Mat& out, Box& got) {
+  int W = in.w, H = in.h;
+  ncnn::Mat x, r, skip[3];
+  {
+    ncnn::Extractor ex = part[0].create_extractor();
+    ex.input("in0", in);
+    // Kept in the library's own layout, so nothing is converted back and forth.
+    if (ex.extract("s512", skip[2], 1) || ex.extract("s256", skip[1], 1) || ex.extract("s128", skip[0], 1) || ex.extract("x64", x, 1) || ex.extract("r64", r, 1)) return false;
+  }
+  Box need[4];
+  need[3] = at;
+  for (int i = 2; i >= 0; i--) need[i] = half(need[i + 1], W >> (3 - i), H >> (3 - i));
+  Box have = {0, 0, W >> 3, H >> 3};
+  for (int i = 0; i < 3; i++) {
+    const ncnn::Option& opt = part[i + 1].opt;
+    Box n = need[i], twice = {n.x0 * 2, n.y0 * 2, n.x1 * 2, n.y1 * 2}, all = {0, 0, W >> (2 - i), H >> (2 - i)};
+    ncnn::Extractor ex = part[i + 1].create_extractor();
+    ex.input("x", cut(x, have, n, opt)); ex.input("r", cut(r, have, n, opt)); ex.input("s", cut(skip[i], all, twice, opt));
+    skip[i].release();
+    if (i < 2 && ex.extract("xo", x, 1)) return false;
+    if (ex.extract("ro", r, i < 2 ? 1 : 0)) return false;
+    have = twice;
+  }
+  out = r; got = have;
+  return out.c == 3 && out.w == have.x1 - have.x0 && out.h == have.y1 - have.y0;
+}
+
+void Net::setThreads(int threads) { for (auto& n : impl_->part) n.opt.num_threads = threads; }
 
 bool Net::fill(const uint8_t* yuv, int w, int h, const uint8_t* hole, uint8_t* out) {
   std::memcpy(out, yuv, size_t(w) * h * 3);
@@ -152,12 +207,15 @@ bool Net::fill(const uint8_t* yuv, int w, int h, const uint8_t* hole, uint8_t* o
     bool any = false;
     for (int y = 0; y < th && !any; y++) for (int x = 0; x < tw; x++) if (hole[size_t(y + y0) * w + x + x0]) { any = true; break; }
     if (!any) continue;
-    ncnn::Mat in(kNet, kNet, 4);
-    float sx = float(tw) / kNet, sy = float(th) / kNet;
-    parallelFor(kNet, [&](int a, int b) {
+    // The model works on steps of 128. Enlarging a small area first would only cost time.
+    auto fit = [](int n) { return std::clamp((n + 64) / 128 * 128, kNet / 2, kNet); };
+    int NW = fit(tw), NH = fit(th);
+    ncnn::Mat in(NW, NH, 4);
+    float sx = float(tw) / float(NW), sy = float(th) / float(NH);
+    parallelFor(NH, [&](int a, int b) {
       for (int y = a; y < b; y++) {
         float *m = in.channel(0).row(y), *R = in.channel(1).row(y), *G = in.channel(2).row(y), *B = in.channel(3).row(y);
-        for (int x = 0; x < kNet; x++) {
+        for (int x = 0; x < NW; x++) {
           // An average over the area each small pixel covers, or an interpolation when enlarging.
           float X0 = float(x) * sx, X1 = X0 + sx, Y0 = float(y) * sy, Y1 = Y0 + sy;
           if (sx < 1) { float c = (X0 + X1) / 2; X0 = c - 0.5f; X1 = c + 0.5f; }
@@ -178,17 +236,19 @@ bool Net::fill(const uint8_t* yuv, int w, int h, const uint8_t* hole, uint8_t* o
         }
       }
     });
-    ncnn::Extractor ex = impl_->net.create_extractor();
-    ex.input("in0", in);
-    ncnn::Mat o;
-    if (ex.extract("out0", o) != 0 || o.w != kNet || o.h != kNet || o.c != 3) return false;
+    Box spot = {tw, th, 0, 0};
+    for (int y = 0; y < th; y++) for (int x = 0; x < tw; x++) if (hole[size_t(y + y0) * w + x + x0]) { spot.x0 = std::min(spot.x0, x); spot.x1 = std::max(spot.x1, x + 1); spot.y0 = std::min(spot.y0, y); spot.y1 = std::max(spot.y1, y + 1); }
+    spot = {std::max(0, int(float(spot.x0) / sx) - 2), std::max(0, int(float(spot.y0) / sy) - 2), std::min(NW, int(float(spot.x1) / sx) + 3), std::min(NH, int(float(spot.y1) / sy) + 3)};
+    ncnn::Mat o; Box got;
+    if (!run(impl_->part, in, spot, o, got)) return false;
     parallelFor(th, [&](int a, int b) {
       for (int y = a; y < b; y++) {
-        float Y = clampf((float(y) + 0.5f) / sy - 0.5f, 0, kNet - 1.001f); int iy = int(Y); float fy = Y - float(iy);
+        float Y = clampf((float(y) + 0.5f) / sy - 0.5f, 0, float(NH) - 1.001f); int iy = int(Y); float fy = Y - float(iy);
+        iy -= got.y0; if (iy < 0 || iy + 1 >= o.h) continue;
         const float* r[3][2]; for (int c = 0; c < 3; c++) { r[c][0] = o.channel(c).row(iy); r[c][1] = o.channel(c).row(iy + 1); }
         for (int x = 0; x < tw; x++) {
           size_t q = size_t(y + y0) * w + x + x0; if (!hole[q]) continue;
-          float X = clampf((float(x) + 0.5f) / sx - 0.5f, 0, kNet - 1.001f); int ix = int(X); float fx = X - float(ix), v[3];
+          float X = clampf((float(x) + 0.5f) / sx - 0.5f, 0, float(NW) - 1.001f); int ix = int(X); float fx = X - float(ix), v[3]; ix -= got.x0;
           for (int c = 0; c < 3; c++) v[c] = clampf(((r[c][0][ix] * (1 - fx) + r[c][0][ix + 1] * fx) * (1 - fy) + (r[c][1][ix] * (1 - fx) + r[c][1][ix + 1] * fx) * fy + 1) * 127.5f, 0, 255);
           float t[3] = {16 + 0.183f * v[0] + 0.614f * v[1] + 0.062f * v[2], 128 - 0.101f * v[0] - 0.339f * v[1] + 0.439f * v[2], 128 + 0.439f * v[0] - 0.399f * v[1] - 0.040f * v[2]};
           if (!many) { for (int c = 0; c < 3; c++) out[q * 3 + c] = toU8(t[c]); continue; }
@@ -241,6 +301,7 @@ bool Finder::analyse(Net* net) {
   float strongest = 0;
   std::vector<uint8_t> med(N);
   std::vector<int> spots; for (size_t i = 0; i < N; i++) if (ring[i]) spots.push_back(int(i));
+  int rx0 = w, ry0 = h, rx1 = 0, ry1 = 0; for (int i : spots) { rx0 = std::min(rx0, i % w); rx1 = std::max(rx1, i % w + 1); ry0 = std::min(ry0, i / w); ry1 = std::max(ry1, i / w + 1); }
   std::vector<int16_t> hat(spots.size() * size_t(T));
   for (int win : {15, 31, 61, 121}) {
     int r = std::max(3, int(float(win) * scale) / 2);
@@ -249,7 +310,7 @@ bool Finder::analyse(Net* net) {
     for (int c = 0; c < 3; c++) {
       for (int t = 0; t < T; t++) {
         // Thin things stand out from the local median; steps, such as the edge of a wall, do not.
-        medianBlur(small[size_t(t)].data() + c, 3, w, h, r, med.data());
+        medianBlur(small[size_t(t)].data() + c, 3, w, h, r, rx0, ry0, rx1, ry1, med.data());
         for (size_t s = 0; s < spots.size(); s++) hat[s * size_t(T) + size_t(t)] = int16_t(int(small[size_t(t)][size_t(spots[s]) * 3 + c]) - med[size_t(spots[s])]);
       }
       float gain = c ? 1.6f : 1.f;

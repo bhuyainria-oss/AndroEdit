@@ -14,6 +14,7 @@
 #pragma once
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -24,7 +25,11 @@ enum MaskValue : uint8_t { kKeep = 0, kAvoid = 128, kFill = 255 };
 struct Stats {
   float revealed = 0;  // share of region pixels recovered from other frames
   int anchors = 0;     // how many times new content had to be synthesised
+  int guesses = 0;     // how many frames were filled in on their own
 };
+
+// Returns false when it can't.
+using Guesser = std::function<bool(const uint8_t* yuv, uint8_t* out)>;
 
 class Engine {
  public:
@@ -36,9 +41,13 @@ class Engine {
 
   // Adds the next frame, tightly packed I420. When `active` is false the region
   // is not covered in this frame, so its pixels are real and usable as sources.
-  // `guess` is the frame with the region already filled in on its own, as interleaved Y U V, or null. Once one has
-  // been given, the engine keeps to these pictures wherever other frames don't clearly show what was hidden.
-  void push(const uint8_t* i420, bool active, const uint8_t* guess = nullptr);
+  // One thread may push while another pops.
+  void push(const uint8_t* i420, bool active);
+
+  // Fills in the region of one frame on its own (interleaved Y U V in and out). With one set, the engine keeps to its
+  // pictures wherever other frames don't clearly show what was hidden. It is called from `workers` threads at once, and only
+  // for frames that need it: not while the surroundings stay the same, and at most for one frame in `every`.
+  void setGuesser(Guesser guesser, int workers, int every = 1);
 
   // Signals that no more frames will be pushed.
   void finish();

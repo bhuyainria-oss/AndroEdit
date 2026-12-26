@@ -10,10 +10,15 @@ import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import com.androedit.model.CoverKey
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.coroutines.coroutineContext
 import kotlin.math.max
 import kotlin.math.min
@@ -237,74 +242,116 @@ object RegionRemover {
 
     private class Worker(val part: Part, window: Int) {
         val handle = NativeFill.create(part.region.w, part.region.h, part.mask, window)
-        val buffer: ByteBuffer = ByteBuffer.allocateDirect(part.region.w * part.region.h * 3 / 2)
-        val guess: ByteBuffer = ByteBuffer.allocateDirect(part.region.w * part.region.h * 3)
+        val fed: ByteBuffer = ByteBuffer.allocateDirect(part.region.w * part.region.h * 3 / 2)
+        val done: ByteBuffer = ByteBuffer.allocateDirect(part.region.w * part.region.h * 3 / 2)
+        /** Times of the frames handed over and not yet collected. */
+        val times = ArrayDeque<Long>()
+        var ended = false
     }
 
-    /** With [every] above 1, only some frames get the full treatment and those in between borrow from them. */
+    /**
+     * With [every] above 1, only some frames get the full treatment and those in between borrow from them.
+     *
+     * Three things run at the same time: one reader feeds the engines, their helpers fill in single frames, and the rest
+     * collects finished frames, puts them back into the picture and saves it.
+     */
     private suspend fun clean(study: Study, every: Int, out: File, onProgress: (Float) -> Unit): Boolean {
         val context = study.context
         val input = study.input
         val info = study.info
-        // One reader runs ahead to feed the engine; the other supplies the frames being finished.
-        FrameReader(context, input).use { ahead ->
-            FrameReader(context, input).use { behind ->
-                val w = ahead.width
-                val h = ahead.height
-                val window = MaskRegions.window(study.parts.map { it.region })
-                val workers = mutableListOf<Worker>()
+        val cores = Runtime.getRuntime().availableProcessors()
+        val helpers = if (cores >= 6) 2 else 1
+        val window = MaskRegions.window(study.parts.map { it.region })
+        val slack = 6
+        val began = System.currentTimeMillis()
+        var frames = 0
+        val lock = ReentrantLock()
+        val changed = lock.newCondition()
+        val workers = mutableListOf<Worker>()
+        NativeFill.netThreads(study.net, if (helpers > 1) 2 else cores.coerceIn(1, 4))
+        try {
+            study.parts.forEach { p ->
+                workers += Worker(p, window).also { if (study.net != 0L) NativeFill.setGuesser(it.handle, p.finder, study.net, helpers, every) }
+            }
+            // A mark that is only there for a while needs only the frames around that time.
+            val lead = (window * 1_200_000f / info.frameRate.coerceIn(10f, 120f)).toLong()
+            return coroutineScope {
+                val feeder = launch(Dispatchers.IO) {
+                    FrameReader(context, input).use { ahead ->
+                        val frame = ByteBuffer.allocateDirect(ahead.frameBytes)
+                        while (true) {
+                            val t = ahead.read(frame)
+                            for (k in workers) {
+                                if (k.ended) continue
+                                if (t < 0 || t > k.part.toUs + lead) {
+                                    NativeFill.finish(k.handle)
+                                    lock.withLock { k.ended = true; changed.signalAll() }
+                                    continue
+                                }
+                                if (t < k.part.fromUs - lead) continue
+                                lock.withLock { while (k.times.size > window + slack) { ensureActive(); changed.await(100, TimeUnit.MILLISECONDS) } }
+                                val r = k.part.region
+                                val (x, y) = k.part.at(t)
+                                NativeFill.cropOut(frame, ahead.width, ahead.height, k.fed, x, y, r.w, r.h)
+                                NativeFill.push(k.handle, k.fed, t in k.part.fromUs..k.part.toUs)
+                                lock.withLock { k.times.addLast(t); changed.signalAll() }
+                            }
+                            if (t < 0 || workers.all { it.ended }) break
+                            ensureActive()
+                        }
+                    }
+                }
                 var writer: FrameWriter? = null
                 try {
-                    study.parts.forEach { workers += Worker(it, window) }
-                    val frame = ByteBuffer.allocateDirect(ahead.frameBytes)
-                    val total = max(1L, info.durationMs * 1000)
-                    var more = true
-                    var n = 0
-                    while (true) {
-                        coroutineContext.ensureActive()
-                        if (more) {
-                            val t = ahead.read(frame)
-                            if (t < 0) {
-                                more = false
-                                workers.forEach { NativeFill.finish(it.handle) }
-                            } else {
-                                for (k in workers) {
-                                    val r = k.part.region
-                                    val (x, y) = k.part.at(t)
-                                    val active = t in k.part.fromUs..k.part.toUs
-                                    NativeFill.cropOut(frame, w, h, k.buffer, x, y, r.w, r.h)
-                                    val guessed = active && n % every == 0 && study.net != 0L && NativeFill.finderGuess(k.part.finder, study.net, k.buffer, r.w, r.h, k.guess, false)
-                                    NativeFill.push(k.handle, k.buffer, active, if (guessed) k.guess else null)
+                    FrameReader(context, input).use { behind ->
+                        val w = behind.width
+                        val h = behind.height
+                        val frame = ByteBuffer.allocateDirect(behind.frameBytes)
+                        val total = max(1L, info.durationMs * 1000)
+                        while (true) {
+                            ensureActive()
+                            val t = behind.read(frame)
+                            if (t < 0) break
+                            for (k in workers) {
+                                // Everything up to this moment is collected, so that the reader ahead never waits for nothing.
+                                while (true) {
+                                    val at = lock.withLock {
+                                        while (k.times.isEmpty() && !k.ended && t >= k.part.fromUs) { ensureActive(); changed.await(100, TimeUnit.MILLISECONDS) }
+                                        k.times.firstOrNull()?.takeIf { it <= t }
+                                    } ?: break
+                                    while (!NativeFill.pop(k.handle, k.done)) { ensureActive(); lock.withLock { changed.await(20, TimeUnit.MILLISECONDS) } }
+                                    lock.withLock { k.times.removeFirst(); changed.signalAll() }
+                                    if (at == t && t in k.part.fromUs..k.part.toUs) {
+                                        val (x, y) = k.part.at(t)
+                                        NativeFill.pasteIn(frame, w, h, k.done, k.part.mask, x, y, k.part.region.w, k.part.region.h)
+                                    }
                                 }
-                                n++
                             }
+                            val sink = writer ?: FrameWriter(
+                                context, out, w, h, info.rotation,
+                                max((info.bitrate * 1.25f).toInt(), Exporter.bitrate(w, h, info.frameRate, ExportOptions(quality = Quality.BEST))),
+                                info.frameRate, behind.outputFormat, if (info.hasAudio) input else null,
+                            ).also { writer = it }
+                            sink.write(frame, t)
+                            frames++
+                            onProgress((t.toFloat() / total).coerceIn(0f, 0.99f))
                         }
-                        // Every engine has the same window, so they are all ready at the same time.
-                        val ready = workers.map { NativeFill.pop(it.handle, it.buffer) }
-                        if (ready.any { !it }) { if (more) continue else break }
-                        val t = behind.read(frame)
-                        if (t < 0) break
-                        for (k in workers) if (t in k.part.fromUs..k.part.toUs) {
-                            val (x, y) = k.part.at(t)
-                            NativeFill.pasteIn(frame, w, h, k.buffer, k.part.mask, x, y, k.part.region.w, k.part.region.h)
-                        }
-                        val sink = writer ?: FrameWriter(
-                            context, out, w, h, info.rotation,
-                            max((info.bitrate * 1.25f).toInt(), Exporter.bitrate(w, h, info.frameRate, ExportOptions(quality = Quality.BEST))),
-                            info.frameRate, behind.outputFormat, if (info.hasAudio) input else null,
-                        ).also { writer = it }
-                        sink.write(frame, t)
-                        onProgress((t.toFloat() / total).coerceIn(0f, 0.99f))
                     }
+                    feeder.join()
+                    android.util.Log.i("AndroEdit", "AndroEdit: removed ${workers.size} marks from $frames frames of ${info.width}x${info.height} in ${System.currentTimeMillis() - began} ms, on $cores cores")
                     val sink = writer ?: throw java.io.IOException("No frames could be read from this video.")
                     sink.finish()
                     onProgress(1f)
-                    return sink.lostSound
+                    sink.lostSound
                 } finally {
-                    workers.forEach { NativeFill.destroy(it.handle) }
+                    feeder.cancel()
                     writer?.close()
                 }
             }
+        } finally {
+            // The reader has stopped by now, whatever happened.
+            workers.forEach { NativeFill.destroy(it.handle) }
+            NativeFill.netThreads(study.net, cores.coerceIn(1, 4))
         }
     }
 
