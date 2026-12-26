@@ -24,6 +24,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -419,7 +421,7 @@ fun SoundLibraryPanel(model: EditorModel) {
         Choice("Effects", !music) { hush(); music = false }
         Choice("Music", music) { hush(); music = true }
     }
-    items.filter { (it.bpm > 0) == music }.forEach { item ->
+    LazyColumn(Modifier.fillMaxWidth().height(208.dp)) { items(items.filter { (it.bpm > 0) == music }, key = { it.id }) { item ->
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val on = playing == item.id
             IconButton({
@@ -443,7 +445,7 @@ fun SoundLibraryPanel(model: EditorModel) {
             }
             TextButton({ hush(); model.addBuiltIn(item); if (music) model.panel = Panel.SOUND }, Modifier.semantics { contentDescription = "Add ${item.name}" }) { Text("Add") }
         }
-    }
+    } }
 }
 
 @Composable

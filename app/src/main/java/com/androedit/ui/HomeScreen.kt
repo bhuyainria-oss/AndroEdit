@@ -1,6 +1,8 @@
 package com.androedit.ui
 
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.background
@@ -135,7 +137,8 @@ private fun EditTab(app: AppModel, modifier: Modifier) {
     fun edit(p: Panel) { panel = p; pickForPanel() }
     fun convert(t: Task) { task = t; pickForTask() }
 
-    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).statusBarsPadding().padding(bottom = 20.dp)) {
+    LazyColumn(modifier.fillMaxWidth().statusBarsPadding(), contentPadding = PaddingValues(bottom = 20.dp)) {
+        item("tools") { Column(Modifier.fillMaxWidth()) {
         Text("AndroEdit", Modifier.padding(start = 20.dp, top = 12.dp), style = MaterialTheme.typography.headlineLarge)
 
         // Two clips and the cut between them: start an edit, or clean one up.
@@ -173,7 +176,8 @@ private fun EditTab(app: AppModel, modifier: Modifier) {
             TextButton({ openBackup.launch(arrayOf("*/*")) }) { Text("Open a backup") }
         }
         if (app.drafts.isEmpty()) Text("Your projects will appear here, saved as you work.", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.bodyMedium, color = Tone.muted)
-        app.drafts.forEach { p ->
+        } }
+        items(app.drafts, key = { it.id }) { p ->
             Draft(p, { app.open(Screen.Editor(p)) }, { naming = p }, { app.duplicateDraft(p) }, { saving = p; backUp.launch("${p.name}.androedit.zip") }) { deleting = p }
         }
     }
@@ -184,27 +188,32 @@ private fun EditTab(app: AppModel, modifier: Modifier) {
     naming?.let { p -> NameDialog("Rename project", p.name, { naming = null }) { app.renameDraft(p, it) } }
 }
 
-private data class Shelf(val title: String, val about: String, val list: List<Template>, val height: androidx.compose.ui.unit.Dp)
+private class Shelf(val title: String, val about: String, val list: List<Template>)
 
 @Composable
 private fun TemplatesTab(app: AppModel, modifier: Modifier) {
     var dropping by remember { mutableStateOf<Template?>(null) }
-    val mine = app.templates.filter { it.mine }
-    val (tall, rest) = app.templates.filter { !it.mine }.partition { it.project.aspect < 0.7f }
-    val (wide, near) = rest.partition { it.project.aspect > 1.2f }
+    val all = app.templates.toList()
+    val shelves = remember(all) {
+        val named = all.filter { !it.mine }.associateBy { it.id }
+        (listOf(Shelf("Your templates", "Hold one to delete it", all.filter { it.mine })) +
+            Template.shelves.map { (title, ids) -> ids.mapNotNull { named[it] }.let { Shelf(title, "${it.size}", it) } }).filter { it.list.isNotEmpty() }
+    }
+    val scroll = rememberLazyListState()
     Column(modifier.fillMaxWidth()) {
         Text("Templates", Modifier.statusBarsPadding().padding(start = 20.dp, top = 14.dp, bottom = 4.dp), style = MaterialTheme.typography.headlineSmall)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
-            for ((title, about, list, height) in listOf(
-                Shelf("Your templates", "Hold one to delete it", mine, 220.dp), Shelf("Vertical", "9:16, for phone feeds", tall, 236.dp),
-                Shelf("Widescreen", "16:9 and film formats", wide, 132.dp), Shelf("Square and portrait", "1:1 and 4:5", near, 180.dp),
-            )) if (list.isNotEmpty()) {
+        LazyColumn(Modifier.fillMaxSize(), scroll, contentPadding = PaddingValues(bottom = 20.dp)) {
+            items(shelves, key = { it.title }) { shelf ->
+                val row = rememberLazyListState()
                 Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                    Text(about, style = MaterialTheme.typography.labelMedium, color = Tone.muted)
+                    Text(shelf.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Text(shelf.about, style = MaterialTheme.typography.labelMedium.tabular, color = Tone.muted)
                 }
-                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(list, key = { it.id }) { t -> TemplateCard(t, height, { app.open(Screen.UseTemplate(t)) }) { if (t.mine) dropping = t } }
+                LazyRow(state = row, contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // One height for a shelf, whatever the shapes on it.
+                    items(shelf.list, key = { it.id }) { t ->
+                        TemplateCard(t, 214.dp, { scroll.isScrollInProgress || row.isScrollInProgress }, { app.open(Screen.UseTemplate(t)) }) { if (t.mine) dropping = t }
+                    }
                 }
             }
         }

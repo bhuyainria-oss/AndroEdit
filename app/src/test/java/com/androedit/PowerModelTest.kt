@@ -106,8 +106,9 @@ class PowerModelTest {
         val l = Layer(kind = LayerKind.TEXT, startMs = 0, endMs = 2_000, text = "x", x = 0.2f, size = 0.3f)
         for (p in TextStyles.presets) { val o = p.on(l); assertEquals(listOf(l.id, l.x, l.size, l.text), listOf(o.id, o.x, o.size, o.text)) }
         for (t in TextStyles.titles) for (long in listOf(600L, 3_000L, 9_000L)) assertTrue(t.label, TextStyles.title(t, 100, 100 + long).all { it.startMs >= 100 && it.endMs <= 100 + long && it.endMs > it.startMs })
-        assertEquals(14, Template.builtIn.size)
-        assertEquals(14, Template.builtIn.map { it.id }.toSet().size)
+        assertEquals(44, Template.builtIn.size)
+        assertEquals(Template.builtIn.map { it.id }.sorted(), Template.shelves.flatMap { it.second }.sorted())
+        assertEquals(44, Template.builtIn.map { it.id }.toSet().size)
         for (t in Template.builtIn) { val p = t.fill(listOf(clip)); assertTrue(t.id, p.durationMs > 3_000 && p.layers.all { it.startMs < p.durationMs }) }
     }
 }

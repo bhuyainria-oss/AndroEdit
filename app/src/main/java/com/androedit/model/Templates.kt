@@ -60,6 +60,18 @@ data class Template(val id: String, val name: String, val about: String, val pro
         private fun sound(id: String, name: String, ms: Long, at: Long = 0, volume: Float = 0.8f, loop: Boolean = true) =
             Sound(uri = BUILT_IN + id, name = name, sourceMs = ms, atMs = at, volume = volume, loop = loop, fadeOutMs = if (loop) 700 else 0)
 
+        /** How the templates are grouped on the home screen, the most wanted first. */
+        val shelves: List<Pair<String, List<String>>> = listOf(
+            "Popular" to listOf("photo-dump", "beat-cuts", "velocity", "glow-up", "get-ready", "year-review", "outfit-check", "slow-motion"),
+            "Everyday" to listOf("mini-vlog", "slow-diary", "slow-morning", "best-friend", "sunny-day", "food-diary", "recipe", "study-session"),
+            "On the beat" to listOf("beat-drop", "party-night", "night-ride", "neon-run", "glitch-drop", "hero-shot"),
+            "Celebrations" to listOf("birthday", "our-day", "winter-lights", "midnight", "family-album"),
+            "Trips" to listOf("weekend-away", "travel-log", "photo-story", "home-video", "old-reel"),
+            "Sport and games" to listOf("workout", "sports-hype", "top-five", "game-montage"),
+            "Words" to listOf("lyric-lines", "quote", "title-sequence", "movie-trailer"),
+            "Showing and selling" to listOf("new-arrival", "product", "home-tour", "before-after"),
+        )
+
         val builtIn: List<Template> by lazy {
             val beat = 500L  // 120 beats a minute
             val trap = 60_000.0 / 140
@@ -155,7 +167,7 @@ data class Template(val id: String, val name: String, val about: String, val pro
                     layers = listOf(text("The Adventure\nBegins", 200, 2500) { it.copy(font = "asset:playfair", size = 0.1f, color = 0xFFF4DCC0, motion = LayerMotion.FADE, motionOut = LayerMotion.FADE) }),
                     sounds = listOf(sound("slow_sunday", "Slow Sunday", 12_000)),
                 )),
-            )
+            ) + MoreTemplates.all
         }
     }
 }

@@ -330,6 +330,9 @@ class EditorModel(private val app: Application, initial: Project, private val on
         }
     }
 
+    /** Where the player is right now. [positionMs] follows a little less often, because more depends on it. */
+    fun nowMs(): Long = player?.currentPosition?.coerceIn(0, max(0, project.durationMs - 1)) ?: positionMs
+
     private fun tick() {
         tickJob?.cancel()
         tickJob = scope.launch {

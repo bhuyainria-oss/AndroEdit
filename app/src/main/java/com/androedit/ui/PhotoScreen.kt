@@ -291,8 +291,8 @@ fun PhotoScreen(app: AppModel, screen: Screen.Photo) {
                             else -> TextLayout(current) { key, f -> layer(key, f) }
                         }
                     }
-                    PhotoTool.STICKER -> StickerGrid { s ->
-                        val l = Layer(kind = LayerKind.STICKER, startMs = 0, endMs = 1, text = s, size = 0.2f, shadow = false)
+                    PhotoTool.STICKER -> StickerGrid { s, c ->
+                        val l = Layer(kind = LayerKind.STICKER, startMs = 0, endMs = 1, text = s, size = 0.2f, color = c, shadow = false)
                         change { it.copy(layers = it.layers + l) }
                         picked = l.id
                         tool = null
@@ -426,6 +426,8 @@ private fun LayerPhoto(painter: LayerPainter, e: PhotoEdit, l: Layer, layer: (St
     LabeledSlider("Opacity", l.opacity, 0.05f..1f, percent(l.opacity)) { v -> layer("opacity") { it.copy(opacity = v) } }
     LabeledSlider("Size", l.size, 0.03f..2f, percent(l.size)) { v -> layer("size") { it.copy(size = v) } }
     LabeledSlider("Rotation", ((l.rotation + 180) % 360 + 360) % 360 - 180, -180f..180f, "${l.rotation.roundToInt()}°") { v -> layer("turn") { it.copy(rotation = v) } }
+    if (l.kind == LayerKind.STICKER && l.text.startsWith(com.androedit.media.Art.MARK))
+        ColourRow("Colour", com.androedit.media.Art.shown(l.color), true) { v -> layer(null) { it.copy(color = com.androedit.media.Art.tint(v)) } }
     if (l.kind == LayerKind.IMAGE) {
         Label("Mix with the photo")
         Chips { Blend.entries.forEach { b -> Choice(b.label, l.blend == b) { layer(null) { it.copy(blend = b) } } } }

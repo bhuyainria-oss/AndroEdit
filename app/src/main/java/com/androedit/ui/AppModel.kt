@@ -51,7 +51,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val stack = mutableStateListOf<Screen>(Screen.Home)
     var homeTab by mutableStateOf(HomeTab.EDIT)
     val drafts = mutableStateListOf<Project>()
-    val templates = mutableStateListOf<Template>().apply { addAll(Template.builtIn) }
+    val templates = mutableStateListOf<Template>()
     var render by mutableStateOf<RenderState?>(null)
         private set
     var message by mutableStateOf<String?>(null)
@@ -73,7 +73,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 .sortedByDescending { it.updatedAt }
             val mine = templateFolder.listFiles { f -> f.extension == "json" }.orEmpty().sortedByDescending { it.lastModified() }
                 .mapNotNull { runCatching { json.decodeFromString<Template>(it.readText()) }.getOrNull() }
-            withContext(Dispatchers.Main) { drafts.addAll(found); templates.addAll(0, mine) }
+            withContext(Dispatchers.Main) { drafts.addAll(found) }
+            val ready = mine + Template.builtIn
+            withContext(Dispatchers.Main) { templates.addAll(ready) }
             MediaVault.tidy(app, found)
         }
     }

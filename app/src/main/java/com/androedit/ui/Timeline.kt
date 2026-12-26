@@ -37,6 +37,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.key
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -79,6 +83,7 @@ import com.androedit.model.VideoFx
 import com.androedit.model.Sound
 import com.androedit.model.Transition
 import com.androedit.model.dropIndex
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -115,8 +120,13 @@ fun Timeline(model: EditorModel, onAddClip: () -> Unit, modifier: Modifier = Mod
             }
         }
     }
-    LaunchedEffect(model.positionMs, pxPerMs, scroll.maxValue) {
-        if (!byHand) scroll.scrollTo((model.positionMs * pxPerMs).roundToInt())
+    // Followed from outside the layout, so that the bars aren't built again for every step of the playhead.
+    LaunchedEffect(scroll) {
+        snapshotFlow { Triple(model.positionMs, scale, scroll.maxValue) }.collect { (ms, k, _) -> if (!byHand && !model.playing) scroll.dispatchRawDelta(ms * k - scroll.value) }
+    }
+    // While playing it moves with every frame the screen shows.
+    LaunchedEffect(model.playing) {
+        while (model.playing) withFrameNanos { if (!byHand) scroll.dispatchRawDelta(model.nowMs() * scale - scroll.value) }
     }
 
     val haptic = LocalHapticFeedback.current
@@ -190,21 +200,22 @@ fun Timeline(model: EditorModel, onAddClip: () -> Unit, modifier: Modifier = Mod
         },
     ) {
         val half = maxWidth / 2
+        val starts = remember(project.clips) { var t = 0L; project.clips.map { c -> t.also { t += c.durationMs } } }
         val total = with(density) { (project.durationMs * pxPerMs).toDp() }
         Column(Modifier.fillMaxSize().horizontalScroll(scroll).padding(horizontal = half)) {
-            Ruler(project.durationMs, dpPerSecond, total)
+            Ruler(project.durationMs, dpPerSecond, total, scroll)
             Row(Modifier.height(58.dp).alpha(if (holding >= 0) 0f else 1f), verticalAlignment = Alignment.CenterVertically) {
                 if (project.clips.any { it.hasAudio }) MuteAll(model)
                 project.clips.forEachIndexed { i, c ->
-                    ClipBar(model, c, pxPerMs, (model.pick as? Pick.OfClip)?.id == c.id)
+                    ClipBar(model, c, pxPerMs, (model.pick as? Pick.OfClip)?.id == c.id, starts[i], scroll)
                     if (i < project.clips.lastIndex) Joint(c.transition) { model.pick = Pick.OfClip(c.id); model.panel = Panel.TRANSITION }
                 }
             }
             Column(Modifier.width(max(total.value, 1f).dp).verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (row in lanes(project.layers, { it.startMs }, { it.endMs })) {
+                for (row in remember(project.layers) { lanes(project.layers, { it.startMs }, { it.endMs }) }) {
                     Box(Modifier.fillMaxWidth().height(30.dp)) { row.forEach { LayerBar(model, it, pxPerMs) } }
                 }
-                for (row in lanes(project.sounds, { it.atMs }, { if (it.loop) project.durationMs else it.atMs + it.durationMs })) {
+                for (row in remember(project.sounds, project.durationMs) { lanes(project.sounds, { it.atMs }, { if (it.loop) project.durationMs else it.atMs + it.durationMs }) }) {
                     Box(Modifier.fillMaxWidth().height(34.dp)) { row.forEach { SoundBar(model, it, pxPerMs) } }
                 }
             }
@@ -251,12 +262,14 @@ private fun Playhead(modifier: Modifier) {
 }
 
 @Composable
-private fun Ruler(totalMs: Long, dpPerSecond: Float, width: Dp) {
+private fun Ruler(totalMs: Long, dpPerSecond: Float, width: Dp, scroll: ScrollState) {
     // Labels stay at least 60dp apart at every zoom level.
     val step = listOf(500L, 1000L, 2000L, 5000L, 10_000L, 15_000L, 30_000L, 60_000L, 300_000L).first { it * dpPerSecond / 1000f >= 60f || it == 300_000L }
+    val each = with(LocalDensity.current) { (step * dpPerSecond / 1000f).dp.toPx() }
+    val seen by remember(each, scroll) { derivedStateOf { inView(scroll, 0f, each) } }
     Box(Modifier.width(width).height(24.dp)) {
-        var t = 0L
-        while (t <= totalMs) {
+        var t = seen.first * step
+        while (t <= min(totalMs, seen.last * step)) {
             Text(
                 clock(t, tenths = step < 1000), Modifier.offset(x = (t * dpPerSecond / 1000f).dp).padding(top = 5.dp),
                 style = MaterialTheme.typography.labelSmall.tabular, color = Tone.muted, maxLines = 1, softWrap = false,
@@ -264,6 +277,13 @@ private fun Ruler(totalMs: Long, dpPerSecond: Float, width: Dp) {
             t += step
         }
     }
+}
+
+/** Which of many equally wide things in a row can be seen, with a few to spare on either side. Only a change of these builds anything. */
+private fun inView(scroll: ScrollState, from: Float, each: Float): IntRange {
+    // The row starts in the middle of the screen, so half of it shows on each side of the playhead.
+    val half = max(scroll.viewportSize, 1) / 2f + 2 * each
+    return max(0, floor((scroll.value - half - from) / each).toInt())..floor((scroll.value + half - from) / each).toInt()
 }
 
 @Composable
@@ -279,7 +299,7 @@ private fun Joint(transition: Transition, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ClipBar(model: EditorModel, clip: Clip, pxPerMs: Float, selected: Boolean) {
+private fun ClipBar(model: EditorModel, clip: Clip, pxPerMs: Float, selected: Boolean, startMs: Long, scroll: ScrollState) {
     val density = LocalDensity.current
     val width = with(density) { (clip.durationMs * pxPerMs).toDp() }
     Box(
@@ -290,11 +310,13 @@ private fun ClipBar(model: EditorModel, clip: Clip, pxPerMs: Float, selected: Bo
         val tile = 56.dp
         val count = (width / tile).toInt().coerceIn(0, 60) + 1
         val each = width / count
-        Row(Modifier.fillMaxSize()) {
-            repeat(count) { i ->
+        val wide = with(density) { each.toPx() }
+        val seen by remember(startMs, pxPerMs, wide, scroll) { derivedStateOf { inView(scroll, startMs * pxPerMs, max(1f, wide)) } }
+        Box(Modifier.fillMaxSize()) {
+            for (i in seen.first..min(count - 1, seen.last)) key(i) {
                 // Times are rounded so that trimming reuses frames already loaded.
                 val at = clip.startMs + clip.sourceSpanMs * (2 * i + 1) / (2 * count)
-                Thumb(clip.uri, if (clip.isImage) 0 else at / 1000 * 1000, Modifier.width(each).fillMaxHeight(), clip.isImage)
+                Thumb(clip.uri, if (clip.isImage) 0 else at / 1000 * 1000, Modifier.offset(x = each * i).width(each).fillMaxHeight(), clip.isImage)
             }
         }
         if (clip.hasAudio) {

@@ -216,7 +216,7 @@ class StudioTest {
             assertEquals(p.durationMs.toDouble(), out.durationMs.toDouble(), 250.0)
             assertTrue(out.hasAudio)
         }
-        assertEquals(41, Sounds.list(context).size)
+        assertEquals(76, Sounds.list(context).size)
     }
 
     /** Every template has a preview, with real pictures in it that change as it plays. */

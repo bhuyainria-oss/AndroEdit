@@ -13,6 +13,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.androedit.media.LayerPainter
+import com.androedit.media.Art
 import com.androedit.media.Grades
 import com.androedit.media.MotionTools
 import com.androedit.model.Beats
@@ -37,6 +39,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
@@ -94,7 +99,7 @@ val PALETTE = listOf(
 )
 
 /** Panels whose content scrolls by itself. */
-private val OWN_SCROLL = setOf(Panel.STICKER, Panel.EFFECTS, Panel.FX_LAYER, Panel.TRANSITION, Panel.LOOKS, Panel.TITLES)
+private val OWN_SCROLL = setOf(Panel.STICKER, Panel.EFFECTS, Panel.FX_LAYER, Panel.TRANSITION, Panel.LOOKS, Panel.TITLES, Panel.LIBRARY)
 
 @Composable
 fun PanelHost(app: AppModel, model: EditorModel, panel: Panel) {
@@ -237,8 +242,9 @@ fun TurnDock(flipH: Boolean, flipV: Boolean, onTurn: (Int) -> Unit, onFlip: () -
 
 @Composable
 fun LookStrip(picture: Bitmap?, selected: String, onPick: (String) -> Unit) {
-    Chips {
-        Looks.all.forEach { look ->
+    val at = remember { Looks.all.indexOfFirst { it.id == selected }.coerceAtLeast(0) }
+    LazyRow(Modifier.fillMaxWidth(), rememberLazyListState(max(0, at - 1)), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(Looks.all, key = { it.id }) { look ->
             Column(
                 Modifier.clip(MaterialTheme.shapes.small).clickable { onPick(look.id) }.padding(2.dp).width(66.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -390,13 +396,27 @@ private fun OpacityPanel(model: EditorModel) {
     LabeledSlider("Rotation", ((l.rotation + 180) % 360 + 360) % 360 - 180, -180f..180f, "${l.rotation.roundToInt()}°") { v -> model.styleEdit("turn") { it.copy(rotation = v) } }
 }
 
+/** Emoji and AndroEdit's own drawings. [onPick] also gets the colour to draw it in; white means its own colours. */
 @Composable
-fun StickerGrid(onPick: (String) -> Unit) {
+fun StickerGrid(onPick: (String, Long) -> Unit) {
+    val context = LocalContext.current
     var group by rememberSaveable { mutableIntStateOf(0) }
-    Tabs(Stickers.groups.map { it.first }, group) { group = it }
-    LazyVerticalGrid(GridCells.Adaptive(48.dp), Modifier.fillMaxWidth().height(210.dp)) {
-        items(Stickers.groups[group].second) { s ->
-            Box(Modifier.size(48.dp).clip(MaterialTheme.shapes.small).clickable { onPick(s) }, contentAlignment = Alignment.Center) {
+    var colour by rememberSaveable { mutableStateOf(0L) }
+    val art = remember { Art.all(context).groupBy { it.group }.toList() }
+    Tabs(art.map { it.first } + Stickers.groups.map { it.first }, group) { group = it }
+    val own = art.getOrNull(group)?.second
+    if (own != null) {
+        val painter = remember { LayerPainter(context) }
+        ColourRow("Colour", colour, true) { colour = it }
+        LazyVerticalGrid(GridCells.Adaptive(66.dp), Modifier.fillMaxWidth().height(182.dp)) {
+            items(own, key = { it.id }) { s ->
+                val sample = remember(s, colour) { listOf(Layer(kind = LayerKind.STICKER, startMs = 0, endMs = 1000, text = s.text, size = 0.66f, color = Art.tint(colour))) }
+                Box(Modifier.size(66.dp).clip(MaterialTheme.shapes.small).clickable { onPick(s.text, Art.tint(colour)) }.semantics { contentDescription = s.name }) { LayerExample(painter, sample, 500, false) }
+            }
+        }
+    } else LazyVerticalGrid(GridCells.Adaptive(48.dp), Modifier.fillMaxWidth().height(222.dp)) {
+        items(Stickers.groups[group - art.size].second) { s ->
+            Box(Modifier.size(48.dp).clip(MaterialTheme.shapes.small).clickable { onPick(s, 0xFFFFFFFF) }, contentAlignment = Alignment.Center) {
                 Text(s, fontSize = 28.sp, fontFamily = FontFamily.Default, maxLines = 1)
             }
         }
@@ -404,9 +424,9 @@ fun StickerGrid(onPick: (String) -> Unit) {
 }
 
 @Composable
-private fun StickerPanel(model: EditorModel) = StickerGrid { s ->
-    if (model.layer?.kind == LayerKind.STICKER) model.layerEdit { it.copy(text = s) }
-    else model.addLayer { a, b -> Layer(kind = LayerKind.STICKER, startMs = a, endMs = b, text = s, size = 0.2f, shadow = false, motion = LayerMotion.POP) }
+private fun StickerPanel(model: EditorModel) = StickerGrid { s, c ->
+    if (model.layer?.kind == LayerKind.STICKER) model.layerEdit { it.copy(text = s, color = c) }
+    else model.addLayer { a, b -> Layer(kind = LayerKind.STICKER, startMs = a, endMs = b, text = s, size = 0.2f, color = c, shadow = false, motion = LayerMotion.POP) }
     model.panel = null
 }
 

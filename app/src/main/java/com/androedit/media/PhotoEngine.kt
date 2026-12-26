@@ -18,6 +18,8 @@ import com.androedit.model.Grade
 import com.androedit.model.Layer
 import com.androedit.model.Looks
 import com.androedit.model.VideoFx
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -295,7 +297,7 @@ class PhotoEngine(private val context: Context) {
         const val PREVIEW = 1400f
 
         /** The settings carried from one photo to the next. */
-        var copied: Recipe? = null
+        var copied by androidx.compose.runtime.mutableStateOf<Recipe?>(null)
 
         /** Which parts show people, one byte per pixel. */
         fun mask(b: Bitmap): ByteArray {

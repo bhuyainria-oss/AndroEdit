@@ -17,7 +17,7 @@ object Samples {
         "sports-hype" to "w_track w_hoop w_bike w_skate w_hoop w_track w_skate w_bike w_hoop",
         "recipe" to "p_pasta p_board p_pan p_ramen p_pasta",
         "old-reel" to "r_train r_ship r_street",
-    ).mapValues { it.value.split(' ') }
+    ).plus(MoreTemplates.scenes).mapValues { it.value.split(' ') }
     private val tall = listOf("t_peaks", "t_beach", "t_balloons", "t_city", "t_lake", "t_dunes")
     private val near = listOf("p_balloons", "p_lake", "p_coffee", "p_meadow", "p_forest")
     private val wide = listOf("w_peaks", "w_beach", "w_balloons", "w_lake", "w_dunes")

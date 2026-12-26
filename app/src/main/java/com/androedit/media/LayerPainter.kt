@@ -154,7 +154,9 @@ class LayerPainter(private val context: Context) {
             canvas.rotate(l.rotation + m.turn)
             canvas.scale(m.scale * m.squeeze, m.scale)
             val alpha = (l.opacity * m.alpha).coerceIn(0f, 1f)
-            if (l.kind == LayerKind.IMAGE) drawImage(canvas, l, w, alpha) else drawText(canvas, l, w, alpha, m, ms)
+            val art = if (l.kind == LayerKind.STICKER) Art.find(context, l.text) else null
+            if (art != null) art.draw(canvas, l.size * w * ART, if (l.color == 0xFFFFFFFF) 0 else l.color.toInt(), alpha)
+            else if (l.kind == LayerKind.IMAGE) drawImage(canvas, l, w, alpha) else drawText(canvas, l, w, alpha, m, ms)
             canvas.restore()
         }
     }
@@ -291,7 +293,7 @@ class LayerPainter(private val context: Context) {
         LayerKind.COVER -> l.coverW / 2 to l.coverH / 2
         LayerKind.FX -> 0f to 0f
         LayerKind.VIDEO -> l.size / 2 to l.size / 2 / l.shape
-        else -> {
+        else -> if (l.kind == LayerKind.STICKER && l.text.startsWith(Art.MARK)) l.size * ART / 2 to l.size * ART / 2 else {
             ready(l, 100f)
             val lines = wrap(l)
             (lines.maxOf { fill.measureText(it) } / 100f * l.size / 2 + l.size * 0.3f) to (l.size * l.lineGap * lines.size / 2 + l.size * 0.12f)
@@ -299,6 +301,9 @@ class LayerPainter(private val context: Context) {
     }
 
     companion object {
+        /** Drawn stickers come out as wide as emoji of the same size. */
+        const val ART = 1.25f
+
         fun typeface(context: Context, l: Layer): Typeface = if (l.font.isNotEmpty()) Fonts.typeface(context, l.font) else when (l.face) {
             TypeFace.SANS -> Typeface.create("sans-serif-medium", Typeface.NORMAL)
             TypeFace.BOLD -> Typeface.create("sans-serif-black", Typeface.NORMAL)

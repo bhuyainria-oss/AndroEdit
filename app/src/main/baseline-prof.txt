@@ -1,0 +1,8 @@
+HSPLcom/androedit/MainActivity;->**(**)**
+HSPLcom/androedit/ui/**->**(**)**
+HSPLcom/androedit/model/**->**(**)**
+HPLcom/androedit/media/LayerPainter;->**(**)**
+HPLcom/androedit/media/TemplateReel;->**(**)**
+HPLcom/androedit/media/PhotoEngine;->**(**)**
+Lcom/androedit/ui/**;
+Lcom/androedit/model/**;

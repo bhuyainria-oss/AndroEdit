@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,9 +91,12 @@ private fun rememberMoving(): Boolean {
     return on && allowed
 }
 
+private class Still(val picture: ImageBitmap, val project: Project, val ms: Long)
+private val Stills = android.util.LruCache<String, Still>(24)
+
 /** The template at work on sample pictures: its real cuts, effects, transitions and text, only smaller and without sound. */
 @Composable
-fun ReelView(t: Template, moving: Boolean, modifier: Modifier = Modifier) = BoxWithConstraints(modifier.background(Tone.raised)) {
+fun ReelView(t: Template, moving: Boolean, modifier: Modifier = Modifier, hold: () -> Boolean = { false }) = BoxWithConstraints(modifier.background(Tone.raised)) {
     val context = LocalContext.current.applicationContext
     val painter = remember { LayerPainter(context) }
     val k = with(LocalDensity.current) { minOf(1f, 640f / maxOf(maxWidth.toPx(), maxHeight.toPx())) * density }
@@ -101,9 +105,14 @@ fun ReelView(t: Template, moving: Boolean, modifier: Modifier = Modifier) = BoxW
     var project by remember(t) { mutableStateOf<Project?>(null) }
     var frame by remember(t) { mutableStateOf<ImageBitmap?>(null) }
     var ms by remember(t) { mutableLongStateOf(0L) }
+    val wait by rememberUpdatedState(hold)
+    // Seen before: its picture is there at once, while the moving one is made ready.
+    val seen = remember(t, w, h) { Stills.get("${t.id} $w $h") }
     LaunchedEffect(t, w, h, moving) {
         var reel: TemplateReel? = null
         try {
+            // Nothing is made ready, or moves, while a finger is scrolling past.
+            while (wait()) delay(60)
             val p = SampleFiles.project(context, t)
             reel = TemplateReel(context, p, w, h)
             reel.open()
@@ -111,8 +120,14 @@ fun ReelView(t: Template, moving: Boolean, modifier: Modifier = Modifier) = BoxW
             // Standing still, it shows a moment with the title on it.
             val still = p.layers.firstOrNull()?.let { (it.startMs + it.endMs) / 2 } ?: (p.clips[0].durationMs / 2)
             if (!moving) { frame = reel.draw(still).asImageBitmap(); ms = still; return@LaunchedEffect }
-            val began = System.nanoTime() - ms * 1_000_000
+            var began = System.nanoTime() - ms * 1_000_000
+            if (seen == null) { val b = reel.draw(still); Stills.put("${t.id} $w $h", Still(b.copy(android.graphics.Bitmap.Config.RGB_565, false).asImageBitmap(), p, still)) }
             while (true) {
+                if (wait()) {
+                    val from = System.nanoTime()
+                    while (wait()) delay(60)
+                    began += System.nanoTime() - from
+                }
                 val from = System.nanoTime()
                 val at = (from - began) / 1_000_000 % p.durationMs
                 val b = reel.draw(at)
@@ -124,20 +139,21 @@ fun ReelView(t: Template, moving: Boolean, modifier: Modifier = Modifier) = BoxW
         } catch (e: Exception) { Log.w("AndroEdit", "The preview of ${t.id} couldn't be drawn", e)
         } finally { reel?.let { r -> withContext(NonCancellable) { r.close() } } }
     }
-    val f = frame
-    val p = project
+    val f = frame ?: seen?.picture
+    val p = project?.takeIf { frame != null } ?: seen?.project
+    val at = if (frame != null) ms else seen?.ms ?: 0L
     if (f != null && p != null) Canvas(Modifier.fillMaxSize()) {
         drawImage(f, dstSize = IntSize(size.width.toInt() + 1, size.height.toInt() + 1))
-        drawIntoCanvas { painter.draw(it.nativeCanvas, size.width, size.height, p.layers, ms) }
+        drawIntoCanvas { painter.draw(it.nativeCanvas, size.width, size.height, p.layers, at) }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun TemplateCard(t: Template, height: Dp, onOpen: () -> Unit, onHold: () -> Unit) {
+fun TemplateCard(t: Template, height: Dp, hold: () -> Boolean, onOpen: () -> Unit, onHold: () -> Unit) {
     val moving = rememberMoving()
     Column(Modifier.width(height * t.project.aspect).clip(MaterialTheme.shapes.medium).combinedClickable(onClick = onOpen, onLongClick = onHold)) {
-        ReelView(t, moving, Modifier.fillMaxWidth().height(height).clip(MaterialTheme.shapes.medium))
+        ReelView(t, moving, Modifier.fillMaxWidth().height(height).clip(MaterialTheme.shapes.medium), hold)
         Text(t.name, Modifier.padding(start = 2.dp, top = 8.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(facts(t), Modifier.padding(start = 2.dp, top = 1.dp, bottom = 4.dp), style = MaterialTheme.typography.labelSmall.tabular, color = Tone.muted, maxLines = 1)
     }

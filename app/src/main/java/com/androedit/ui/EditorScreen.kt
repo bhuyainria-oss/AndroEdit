@@ -121,6 +121,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -281,7 +282,7 @@ fun NameDialog(title: String, start: String, onClose: () -> Unit, onDone: (Strin
 private fun Transport(model: EditorModel, full: Boolean, onFull: () -> Unit) {
     Box(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 6.dp)) {
         Row(Modifier.align(Alignment.CenterStart).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(clock(model.positionMs, tenths = true), style = MaterialTheme.typography.labelMedium.tabular)
+            Now(model)
             Text(" / ", style = MaterialTheme.typography.labelMedium, color = Tone.muted)
             Text(clock(model.project.durationMs, tenths = true), style = MaterialTheme.typography.labelMedium.tabular, color = Tone.muted)
         }
@@ -289,7 +290,8 @@ private fun Transport(model: EditorModel, full: Boolean, onFull: () -> Unit) {
         Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
             if (!full) {
                 val small = Modifier.size(40.dp)
-                KeyButton(model.keyHere, model::toggleKey, small)
+                val here by remember(model) { derivedStateOf { model.keyHere } }
+                KeyButton(here, model::toggleKey, small)
                 IconButton(model::undo, small, enabled = model.canUndo) { Icon(Icons.Rounded.Undo, "Undo", Modifier.size(22.dp)) }
                 IconButton(model::redo, small, enabled = model.canRedo) { Icon(Icons.Rounded.Redo, "Redo", Modifier.size(22.dp)) }
             }
@@ -297,6 +299,10 @@ private fun Transport(model: EditorModel, full: Boolean, onFull: () -> Unit) {
         }
     }
 }
+
+/** The time at the playhead, by itself, so that nothing around it is built again as it runs. */
+@Composable
+private fun Now(model: EditorModel) = Text(clock(model.positionMs, tenths = true), style = MaterialTheme.typography.labelMedium.tabular)
 
 /** Adds a keyframe at the playhead, or removes the one that is there. */
 @Composable
