@@ -70,6 +70,8 @@ class SpeedTest {
         val began = System.nanoTime()
         val fd = phone.executeShellCommand("input swipe ${(r.right - r.width * 0.06f).toInt()} $y ${(r.left + r.width * 0.06f).toInt()} $y 3000")
         while (System.nanoTime() - began < 7_000_000_000) {
+            // In a test the screen only moves on when it is told to.
+            ui.mainClock.advanceTimeByFrame()
             val b = phone.takeScreenshot() ?: continue
             seen += (System.nanoTime() - began) / 1_000_000 to colours(b)
             Thread.sleep(20)
