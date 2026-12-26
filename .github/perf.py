@@ -93,7 +93,8 @@ def run(apk):
     if sh(f"pidof {A}").strip() == "": print("::error title=perf::the app isn't running any more")
     return r
 
-old, new = (glob.glob(p + "/*.apk")[0] for p in sys.argv[1:3])
+old, new = (glob.glob(p + "/app/build/**/*release*.apk", recursive=True)[0] for p in sys.argv[1:3])
+print(old, new)
 a, b = [], []
 for _ in range(2):  # in turn, so that a slow spell on this machine hits both
     a.append(run(old)); b.append(run(new))

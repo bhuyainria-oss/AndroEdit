@@ -6,7 +6,7 @@ Needs Android 10 or later. Written in Kotlin with Jetpack Compose, Media3 and a 
 
 ## What it does
 
-**Editor:** multi-clip timeline with waveforms, trim, split anything, cut out the middle, hold and drag to reorder, snapping to cuts and beats, speed (0.1x to 20x) and speed curves, freeze frame, volume, crop, turn, flip, 30 filters and your own `.cube` files, 12 adjustments, tone curves, colour ranges, automatic correction, 31 effects, 18 transitions, text with 20 styles and 17 fonts (or your own), 8 title templates, stickers, pictures, motion in, out and looping, music, voice-over, fades, blur, pixelate or solid covers, automatic face blur, canvas shapes, copy and paste looks, undo and redo, saved drafts, backup files, export from 480p to 4K at up to 60 frames per second.
+**Editor:** multi-clip timeline with waveforms, trim, split anything, cut out the middle, hold and drag to reorder, snapping to cuts and beats, speed (0.1x to 20x) and speed curves, freeze frame, volume, crop, turn, flip, 56 filters and your own `.cube` files, 12 adjustments, tone curves, colour ranges, automatic correction, 31 effects, 18 transitions, text with 20 styles and 17 fonts (or your own), 8 title templates, stickers, pictures, motion in, out and looping, music, voice-over, fades, blur, pixelate or solid covers, automatic face blur, canvas shapes, copy and paste looks, undo and redo, saved drafts, backup files, export from 480p to 4K at up to 60 frames per second.
 
 **Studio tools**
 
@@ -23,13 +23,13 @@ Needs Android 10 or later. Written in Kotlin with Jetpack Compose, Media3 and a 
 | Background | Keep people (ML Kit), or remove a plain colour. Replace it with a blur, a colour or a picture. |
 | Sound | RNNoise against noise, a voice changer with 14 voices, less or only singing, beat detection, cutting to the beat. |
 | Text to speech | The voices installed on the phone. |
-| Sounds | 33 effects and 8 music loops, all made for this app. |
-| Templates | 14 built in, and any project can be saved as one. |
+| Sounds | 54 effects and 22 pieces of music, all made for this app. |
+| Templates | 44 built in, and any project can be saved as one. |
 | Protect drafts | Private copies of the originals, so a draft still opens after they are deleted. Can be turned off under Files. |
 
 **Clean up:** paint roughly over a logo, text or object and it is removed. Up to six marks at once, each with its own time range, a preview of any frame, and a mode for objects that move. Works on photos too.
 
-**Templates:** 14 to start from, and any project can become one. Each shows itself on sample pictures with its real cuts, effects, transitions and text (`media/TemplateReel.kt`), and plays in full with music when it is opened. The sample pictures were drawn for this app.
+**Templates:** 44 to start from, in shelves by occasion, and any project can become one. Each shows itself on sample pictures with its real cuts, effects, transitions and text (`media/TemplateReel.kt`), and plays in full with music when it is opened. The sample pictures were drawn for this app.
 
 **Original quality:** exports match the originals' size, frame rate and quality unless you choose otherwise. A project that is only cuts and joins of matching videos is copied instead of rebuilt.
 
@@ -37,7 +37,7 @@ Needs Android 10 or later. Written in Kotlin with Jetpack Compose, Media3 and a 
 
 **Quick jobs:** trim without re-encoding, compress, reverse, video to GIF, save the sound (M4A), grab a frame.
 
-**Photos:** collages of up to 12, slideshows, photo editor with the same colour and text tools as the video editor.
+**Photos:** collages of up to 12, slideshows, and a photo editor with 18 tools: crop, straighten and tilt, filters, light, detail (clarity, texture, dehaze, HDR, noise), film (grain, glow, halo), curves, colour bands and tints, clean up, heal, portrait, lens blur, background, effects, brush, reshape, draw, text, 553 stickers (145 drawn for this app), added photos with blend modes, borders and canvas. A look can be copied to other photos or used on up to 30 at once. Saves as JPG, PNG or WebP. The heavy work is native code (`cpp/photo.cpp`).
 
 ## How the clean-up works
 

@@ -16,4 +16,4 @@ adb push perf.mp4 /sdcard/Movies/perf.mp4 >/dev/null
 adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Movies/perf.mp4 >/dev/null 2>&1
 adb shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null 2>&1
 sleep 4
-python3 .github/perf.py old/app/build/outputs/apk/release app/build/outputs/apk/release || fail "measuring failed: $(tail -5 perf.err 2>/dev/null | tr '\n' ' ')"
+python3 .github/perf.py old . 2> perf.err || fail "measuring failed: $(tail -5 perf.err | tr '\n' ' ')"
