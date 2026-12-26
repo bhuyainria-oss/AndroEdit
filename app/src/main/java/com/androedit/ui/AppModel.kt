@@ -81,6 +81,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             val ready = mine + Template.builtIn
             withContext(Dispatchers.Main) { templates.addAll(ready) }
             MediaVault.tidy(app, found)
+            com.androedit.media.Art.all(app)  // read ahead, so the sticker panel opens at once
         }
     }
 

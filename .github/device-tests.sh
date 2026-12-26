@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs each device test on its own, so that one stuck test cannot hide the others.
 # "[perf]" in a commit message compares the speed of this version with an earlier one instead.
-[[ "$MESSAGE" == *"[perf]"* ]] && exec bash .github/perf.sh
+[[ "$MESSAGE" == *"[perf]"* || "$MESSAGE" == *"[profile]"* ]] && exec bash .github/perf.sh
 APP=com.androedit
 OUT=app/build/outputs/androidTest-results
 mkdir -p shots "$OUT"

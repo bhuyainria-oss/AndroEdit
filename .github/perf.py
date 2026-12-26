@@ -107,24 +107,25 @@ def run(apk):
     if sh(f"pidof {A}").strip() == "": print("::error title=perf::the app isn't running any more")
     return r
 
-old, new = (glob.glob(p + "/app/build/**/*release*.apk", recursive=True)[0] for p in sys.argv[1:3])
-print(old, new)
-screen()
-a, b = [], []
-for _ in range(2):  # in turn, so that a slow spell on this machine hits both
-    a.append(run(old)); b.append(run(new))
-def join(rs):
-    out = {}
-    for r in rs:
-        for k, v in r.items(): out.setdefault(k, []).extend(v)
-    return out
-a, b = join(a), join(b)
-lines = []
-for k in b:
-    if k not in a: continue
-    if k.startswith("start"): lines.append(f"{k}: {st.median(a[k]):.0f} -> {st.median(b[k]):.0f} ms ({len(b[k])} starts)")
-    elif k.startswith("cpu"): lines.append(f"{k}: {st.mean(a[k]):.0f}% -> {st.mean(b[k]):.0f}% of a core")
-    else:
-        s, t = summary(a[k]), summary(b[k])
-        if s and t: lines.append(f"{k}: main thread per frame, middle {s['mid']:.1f} -> {t['mid']:.1f}, slowest tenth {s['p90']:.1f} -> {t['p90']:.1f}, slowest hundredth {s['p99']:.1f} -> {t['p99']:.1f} ms, over 16.7 ms {s['over']:.0f}% -> {t['over']:.0f}% ({s['n']} and {t['n']} frames)")
-print("::notice title=perf::" + "%0A".join(lines))
+if __name__ == "__main__":
+    old, new = (glob.glob(p + "/app/build/**/*release*.apk", recursive=True)[0] for p in sys.argv[1:3])
+    print(old, new)
+    screen()
+    a, b = [], []
+    for _ in range(2):  # in turn, so that a slow spell on this machine hits both
+        a.append(run(old)); b.append(run(new))
+    def join(rs):
+        out = {}
+        for r in rs:
+            for k, v in r.items(): out.setdefault(k, []).extend(v)
+        return out
+    a, b = join(a), join(b)
+    lines = []
+    for k in b:
+        if k not in a: continue
+        if k.startswith("start"): lines.append(f"{k}: {st.median(a[k]):.0f} -> {st.median(b[k]):.0f} ms ({len(b[k])} starts)")
+        elif k.startswith("cpu"): lines.append(f"{k}: {st.mean(a[k]):.0f}% -> {st.mean(b[k]):.0f}% of a core")
+        else:
+            s, t = summary(a[k]), summary(b[k])
+            if s and t: lines.append(f"{k}: main thread per frame, middle {s['mid']:.1f} -> {t['mid']:.1f}, slowest tenth {s['p90']:.1f} -> {t['p90']:.1f}, slowest hundredth {s['p99']:.1f} -> {t['p99']:.1f} ms, over 16.7 ms {s['over']:.0f}% -> {t['over']:.0f}% ({s['n']} and {t['n']} frames)")
+    print("::notice title=perf::" + "%0A".join(lines))
