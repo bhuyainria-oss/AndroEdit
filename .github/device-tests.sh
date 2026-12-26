@@ -2,7 +2,7 @@
 # Runs each device test on its own, so that one stuck test cannot hide the others.
 # "[perf]" in a commit message compares the speed of this version with an earlier one instead.
 [[ "$MESSAGE" == *"[perf]"* || "$MESSAGE" == *"[profile]"* ]] && exec bash .github/perf.sh
-[[ "$MESSAGE" == *"[wait]"* ]] && exec bash .github/waiting.sh
+[[ "$MESSAGE" == *"[wait"* ]] && exec bash .github/waiting.sh
 APP=com.androedit
 OUT=app/build/outputs/androidTest-results
 mkdir -p shots "$OUT"

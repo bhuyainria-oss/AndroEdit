@@ -243,9 +243,10 @@ class EditorModel(private val app: Application, initial: Project, private val on
         if (player == null) {
             player = CompositionPlayer.Builder(app).build().also { p ->
                 val l = object : Player.Listener {
-                    override fun onRenderedFirstFrame() { landed.value++; unheard = 0 }
+                    override fun onRenderedFirstFrame() { landed.value++; unheard = 0; Log.i("AndroEdit", "speed . landed ${landed.value} at ${System.currentTimeMillis() % 100000}") }
                     override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying; if (isPlaying) tick() }
                     override fun onPlaybackStateChanged(state: Int) {
+                        Log.i("AndroEdit", "speed . state $state at ${System.currentTimeMillis() % 100000}")
                         if (state == Player.STATE_ENDED) { p.pause(); positionMs = max(0, project.durationMs - 1) }
                     }
                     override fun onPlayerError(error: PlaybackException) {
@@ -392,6 +393,7 @@ class EditorModel(private val app: Application, initial: Project, private val on
                 // Some pictures arrive without being announced, so the wait is short once that has happened twice.
                 val told = withTimeoutOrNull(if (unheard >= 2) 70 else 450) { landed.first { it != before } }
                 unheard = if (told == null) unheard + 1 else 0
+                Log.i("AndroEdit", "speed . sought $to at ${System.currentTimeMillis() % 100000} told $told state ${player?.playbackState}")
                 delay(8)
                 if (playing) break
             }

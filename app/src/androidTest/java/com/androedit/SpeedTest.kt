@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.semantics.getOrNull
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.androedit.media.MediaProbe
@@ -66,6 +67,9 @@ class SpeedTest {
         ui.waitForIdle()
         val r = ui.onAllNodes(hasContentDescription("Strength")).onFirst().fetchSemanticsNode().boundsInWindow
         val y = r.center.y.toInt()
+        say(". $name slider at $r, texts ${ui.onAllNodes(androidx.compose.ui.test.isRoot()).fetchSemanticsNodes().size}")
+        fun texts() = ui.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes().mapNotNull { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.joinToString() }
+        say(". before ${texts().take(30)}")
         val seen = mutableListOf<Pair<Long, IntArray>>()
         val began = System.nanoTime()
         val fd = phone.executeShellCommand("input swipe ${(r.right - r.width * 0.06f).toInt()} $y ${(r.left + r.width * 0.06f).toInt()} $y 3000")
@@ -75,6 +79,8 @@ class SpeedTest {
             Thread.sleep(20)
         }
         fd.close()
+        say(". after ${texts().take(30)}")
+        say(". now ${System.currentTimeMillis() % 100000}, picture ${seen.last().second.toList()} was ${seen.first().second.toList()}")
         val end = seen.last().second
         fun far(a: IntArray, b: IntArray) = a.indices.maxOf { abs(a[it] - b[it]) }
         val changes = seen.zipWithNext().filter { (a, b) -> far(a.second, b.second) >= 2 }.map { it.second.first }
