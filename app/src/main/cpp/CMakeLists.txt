@@ -19,6 +19,11 @@ target_link_libraries(regionfill ncnn android log)
 # ncnn is built without exceptions; the bridge to Kotlin needs them.
 set_source_files_properties(jni.cpp region_fill.cpp mark.cpp PROPERTIES COMPILE_OPTIONS "-fexceptions;-frtti")
 
+# Photo tools.
+add_library(photo SHARED photo.cpp photo_jni.cpp)
+target_compile_options(photo PRIVATE -O3 -ffast-math -Wall -Wextra)
+target_link_libraries(photo jnigraphics)
+
 add_library(motion SHARED motion.cpp motion_jni.cpp)
 target_compile_options(motion PRIVATE -O3 -ffast-math -Wall -Wextra)
 

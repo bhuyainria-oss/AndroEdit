@@ -101,7 +101,11 @@ class Grade(private val matrix: ColorMatrix34, private val a: Adjust, private va
     private val hasCurves = !curves.isFlat
 
     /** True when [matrix] says it all, so no table is needed. */
-    val isLinear = !hasBands && !hasCurves && cube == null && a.exposure == 0f && a.highlights == 0f && a.shadows == 0f && a.vibrance == 0f
+    val isLinear = !hasBands && !hasCurves && cube == null && a.exposure == 0f && a.highlights == 0f && a.shadows == 0f && a.vibrance == 0f &&
+        a.whites == 0f && a.blacks == 0f && a.hue == 0f && a.darkTint == 0f && a.lightTint == 0f
+    private val turn = turned(a.hue)
+    private val darkCast = cast(a.darkHue)
+    private val lightCast = cast(a.lightHue)
     val isIdentity = isLinear && matrix.isIdentity
     val linear get() = matrix
     private val all = Curves.table(curves.all)
@@ -121,6 +125,23 @@ class Grade(private val matrix: ColorMatrix34, private val a: Adjust, private va
             val k = if (y > 1e-4f) to / y else 1f
             // Half scaling, half shifting: scaling alone oversaturates shadows.
             for (i in 0..2) c[i] = (0.5f * c[i] * k + 0.5f * (c[i] + to - y)).coerceIn(0f, 1f)
+        }
+        if (a.whites != 0f || a.blacks != 0f) {
+            // Only the ends move; the middle stays where it is.
+            val y = luma(c)
+            val up = y * y * y * a.whites * 0.24f
+            val down = (1 - y).pow(3) * a.blacks * 0.20f
+            for (i in 0..2) c[i] = (c[i] + up * (0.4f + 0.6f * c[i]) + down).coerceIn(0f, 1f)
+        }
+        if (a.hue != 0f) {
+            val r = c[0]; val g = c[1]; val b = c[2]
+            for (i in 0..2) c[i] = (turn[i * 3] * r + turn[i * 3 + 1] * g + turn[i * 3 + 2] * b).coerceIn(0f, 1f)
+        }
+        if (a.darkTint != 0f || a.lightTint != 0f) {
+            val y = luma(c)
+            val d = (1 - y) * (1 - y) * a.darkTint * 0.42f
+            val l = y * y * a.lightTint * 0.42f
+            for (i in 0..2) c[i] = (c[i] + d * darkCast[i] + l * lightCast[i]).coerceIn(0f, 1f)
         }
         if (a.vibrance != 0f) {
             val top = max(c[0], max(c[1], c[2]))
@@ -186,6 +207,29 @@ class Grade(private val matrix: ColorMatrix34, private val a: Adjust, private va
     }
 
     companion object {
+        /** A turn around the grey axis that keeps brightness about the same. */
+        private fun turned(hue: Float): FloatArray {
+            val t = hue * Math.PI.toFloat()
+            val c = kotlin.math.cos(t)
+            val s = kotlin.math.sin(t)
+            val r = 0.213f
+            val g = 0.715f
+            val b = 0.072f
+            return floatArrayOf(
+                r + c * (1 - r) - s * r, g - c * g - s * g, b - c * b + s * (1 - b),
+                r - c * r + s * 0.143f, g + c * (1 - g) + s * 0.14f, b - c * b - s * 0.283f,
+                r - c * r - s * (1 - r), g - c * g + s * g, b + c * (1 - b) + s * b,
+            )
+        }
+
+        /** A pure colour with its brightness taken out, so tinting doesn't lighten or darken. */
+        private fun cast(hue: Float): FloatArray {
+            fun ch(n: Float): Float { val k = (n + hue / 60) % 6; return 1 - max(0f, min(1f, min(k, 4 - k))) }
+            val c = floatArrayOf(ch(5f), ch(3f), ch(1f))
+            val y = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]
+            return FloatArray(3) { c[it] - y }
+        }
+
         const val SIZE = 33
         val HUES = floatArrayOf(0f, 30f, 60f, 120f, 180f, 230f, 275f, 320f)
         val BAND_NAMES = listOf("Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Pink")

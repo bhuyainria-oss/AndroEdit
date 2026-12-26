@@ -22,7 +22,6 @@ import com.androedit.model.Project
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.stream.IntStream
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
@@ -48,38 +47,9 @@ object Grades {
             Canvas(out).drawBitmap(source, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(m) })
             return out
         }
-        val px = IntArray(w * h)
-        (if (source.config == Bitmap.Config.ARGB_8888) source else source.copy(Bitmap.Config.ARGB_8888, false)).getPixels(px, 0, w, 0, 0, w, h)
-        val out = IntArray(w * h)
-        val table = Cube(Grade.SIZE, table(g))
-        val shape = w.toFloat() / h
-        val sharp = a.sharpness * 1.6f
-        IntStream.range(0, h).parallel().forEach { y ->
-            val c = FloatArray(3)
-            for (x in 0 until w) {
-                val i = y * w + x
-                val p = px[i]
-                for (k in 0..2) {
-                    val s = 16 - 8 * k
-                    var v = (p shr s and 255) / 255f
-                    if (sharp > 0f) {
-                        val n = ((px[y * w + max(0, x - 1)] shr s and 255) + (px[y * w + min(w - 1, x + 1)] shr s and 255) + (px[max(0, y - 1) * w + x] shr s and 255) + (px[min(h - 1, y + 1) * w + x] shr s and 255)) / 1020f
-                        v = (v + (v - n) * sharp).coerceIn(0f, 1f)
-                    }
-                    c[k] = v
-                }
-                table.sample(c)
-                if (a.vignette > 0f) {
-                    val dx = ((x + 0.5f) / w - 0.5f) * min(shape, 1f)
-                    val dy = ((y + 0.5f) / h - 0.5f) * min(1 / shape, 1f)
-                    val t = ((hypot(dx, dy) * 1.25f - 0.18f) / 0.57f).coerceIn(0f, 1f)
-                    val k = 1 - a.vignette * t * t * (3 - 2 * t)
-                    c[0] *= k; c[1] *= k; c[2] *= k
-                }
-                out[i] = (p and 0xFF000000.toInt()) or ((c[0] * 255 + 0.5f).toInt() shl 16) or ((c[1] * 255 + 0.5f).toInt() shl 8) or (c[2] * 255 + 0.5f).toInt()
-            }
-        }
-        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+        val out = source.copy(Bitmap.Config.ARGB_8888, true)
+        NativePhoto.colours(out, table(g), Grade.SIZE, a.sharpness.coerceAtLeast(0f) * 1.6f, a.vignette.coerceAtLeast(0f))
+        return out
     }
 
     /** A correction worked out from the picture: its exposure, contrast, colour cast and dullness. */
@@ -111,11 +81,13 @@ object Grades {
     private fun table(g: Grade): FloatArray {
         val n = Grade.SIZE
         val v = FloatArray(n * n * n * 3)
-        val c = FloatArray(3)
-        for (b in 0 until n) for (y in 0 until n) for (r in 0 until n) {
-            c[0] = r / (n - 1f); c[1] = y / (n - 1f); c[2] = b / (n - 1f)
-            g.apply(c)
-            c.copyInto(v, (b * n * n + y * n + r) * 3)
+        IntStream.range(0, n).parallel().forEach { b ->
+            val c = FloatArray(3)
+            for (y in 0 until n) for (r in 0 until n) {
+                c[0] = r / (n - 1f); c[1] = y / (n - 1f); c[2] = b / (n - 1f)
+                g.apply(c)
+                c.copyInto(v, (b * n * n + y * n + r) * 3)
+            }
         }
         return v
     }

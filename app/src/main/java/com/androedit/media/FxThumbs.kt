@@ -38,6 +38,49 @@ object FxThumbs {
         for (t in Transition.entries.drop(1)) onEach(t, draw(StageGlsl.fragment(emptySet(), setOf(t)), 0, t.ordinal))
     }
 
+    /** One picture with an effect on it, at its own size. [asW] x [asH] is the size its fine patterns are meant for. Blocks. */
+    fun still(picture: Bitmap, fx: VideoFx, amount: Float, asW: Int, asH: Int): Bitmap = kotlinx.coroutines.runBlocking(thread) {
+        val display = GlUtil.getDefaultEglDisplay()
+        val context = GlUtil.createEglContext(display)
+        val surface = GlUtil.createFocusedPlaceholderEglSurface(context, display)
+        try {
+            val most = IntArray(1).also { GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, it, 0) }[0]
+            val k = minOf(1f, most.toFloat() / maxOf(picture.width, picture.height))
+            val w = maxOf(1, (picture.width * k).toInt())
+            val h = maxOf(1, (picture.height * k).toInt())
+            // Turned over, because textures start at the bottom.
+            val source = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
+                android.graphics.Canvas(it).apply { scale(1f, -1f, 0f, h / 2f) }.drawBitmap(picture, null, android.graphics.Rect(0, 0, w, h), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+            }
+            val texture = GlUtil.createTexture(source)
+            val target = GlTarget(w, h)
+            val p: GlProgram = quad(TemplateReel.UPRIGHT, StageGlsl.fragment(setOf(fx)))
+            fun put(name: String, vararg v: Float) = p.setFloatsUniformIfPresent(name, v)
+            p.use()
+            p.setSamplerTexIdUniform("uTexA", texture, 0)
+            put("uSize", asW.toFloat(), asH.toFloat())
+            put("uTime", 1.37f)
+            put("uFxA", fx.ordinal.toFloat()); put("uAmtA", amount)
+            put("uPoseA", 0.5f, 0.5f, 1f, 0f); put("uPoseB", 0.5f, 0.5f, 1f, 0f)
+            put("uTrans", 0f); put("uPhase", 0f); put("uSide", 0f); put("uQ", 0f)
+            val buffer = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+            target.use {
+                p.bindAttributesAndUniforms()
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buffer)
+            }
+            GlUtil.checkGlError()
+            buffer.rewind()
+            p.delete()
+            target.release()
+            GlUtil.deleteTexture(texture)
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { it.copyPixelsFromBuffer(buffer) }
+        } finally {
+            EGL14.eglDestroySurface(display, surface)
+            GlUtil.destroyEglContext(display, context)
+        }
+    }
+
     private suspend fun run(a: Bitmap, b: Bitmap?, block: suspend ((String, Int, Int) -> Bitmap) -> Unit) = withContext(thread) {
         val display = GlUtil.getDefaultEglDisplay()
         val context = GlUtil.createEglContext(display)

@@ -290,13 +290,14 @@ private fun AdjustPanel(model: EditorModel) {
     val c = model.clip ?: return
     var tab by rememberSaveable { mutableIntStateOf(0) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Tabs(listOf("Basic", "Curves", "Colours"), tab, Modifier.weight(1f)) { tab = it }
+        Tabs(listOf("Basic", "Curves", "Colours", "Tints"), tab, Modifier.weight(1f)) { tab = it }
         TextButton({ model.clipEdit { it.copy(adjust = Adjust(), curves = com.androedit.model.Curves(), bands = emptyList()) } }) { Text("Reset") }
     }
     when (tab) {
         0 -> AdjustDials(c.adjust, { model.autoAdjust() }) { a -> model.clipEdit("adjust") { it.copy(adjust = a) } }
         1 -> CurveEditor(c.curves) { v -> model.clipEdit("curves") { it.copy(curves = v) } }
-        else -> BandEditor(c.bands) { v -> model.clipEdit("bands") { it.copy(bands = v) } }
+        2 -> BandEditor(c.bands) { v -> model.clipEdit("bands") { it.copy(bands = v) } }
+        else -> ToneTints(c.adjust) { a -> model.clipEdit("adjust") { it.copy(adjust = a) } }
     }
     if (model.project.clips.size > 1) Chips { Choice("Use for all clips", false) { model.edit { p -> p.copy(clips = p.clips.map { it.copy(adjust = c.adjust, curves = c.curves, bands = c.bands) }) } } }
 }

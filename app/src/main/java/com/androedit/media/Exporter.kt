@@ -201,8 +201,10 @@ object Gallery {
             else -> MediaStore.Images.Media.getContentUri(external) to Environment.DIRECTORY_PICTURES
         }
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "${prefix}_${stamp()}.${kind.extension}")
-            put(MediaStore.MediaColumns.MIME_TYPE, kind.mime)
+            // Photos come in a few formats, and the file's own ending says which.
+            val other = if (kind == Kind.IMAGE && file.extension in setOf("png", "webp")) file.extension else null
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "${prefix}_${stamp()}.${other ?: kind.extension}")
+            put(MediaStore.MediaColumns.MIME_TYPE, other?.let { "image/$it" } ?: kind.mime)
             put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/$FOLDER")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }

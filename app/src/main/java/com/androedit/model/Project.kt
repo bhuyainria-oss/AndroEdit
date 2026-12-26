@@ -35,6 +35,16 @@ data class Adjust(
     /** From 0 to 1. */
     val sharpness: Float = 0f,
     val vignette: Float = 0f,
+    /** The very brightest and darkest tones, from -1 to 1. */
+    val whites: Float = 0f,
+    val blacks: Float = 0f,
+    /** Turns every colour around the colour circle. 1 is half a turn. */
+    val hue: Float = 0f,
+    /** A colour for the dark parts and one for the bright parts: its place on the colour circle in degrees, and how much of it. */
+    val darkHue: Float = 230f,
+    val darkTint: Float = 0f,
+    val lightHue: Float = 40f,
+    val lightTint: Float = 0f,
 )
 
 /** [blends] marks the ones that show both clips at once. */

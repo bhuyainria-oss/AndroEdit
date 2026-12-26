@@ -12,6 +12,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
 import androidx.media3.effect.BitmapOverlay
+import com.androedit.model.Blend
 import com.androedit.model.KeyMode
 import com.androedit.model.Layer
 import com.androedit.model.LayerKind
@@ -33,18 +34,24 @@ val Layer.painted get() = kind != LayerKind.COVER && kind != LayerKind.VIDEO && 
 /** Draws text, stickers and pictures. The preview and the export both use it, so they always match. */
 class LayerPainter(private val context: Context) {
     private val images = HashMap<String, Bitmap?>()
+
+    /** Whether picture layers mix with what is already on the canvas. Only photos are drawn that way; in a video the GPU does it. */
+    var blends = false
+
+    /** How large pictures are loaded. */
+    var side = 1280
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
     private val plate = Paint(Paint.ANTI_ALIAS_FLAG)
 
     fun image(uri: String): Bitmap? = images.getOrPut(uri) {
-        runCatching { MediaProbe.loadBitmap(context, Uri.parse(uri), 1280) }.getOrNull()
+        runCatching { MediaProbe.loadBitmap(context, Uri.parse(uri), side) }.getOrNull()
     }
 
     /** Cuts out or masks a picture layer ahead of time. Slow, and not allowed on the main thread. */
     fun prepare(l: Layer) {
         if (!l.needsWork || synchronized(cuts) { cuts.containsKey(key(l)) }) return
-        val original = MediaProbe.loadBitmap(context, Uri.parse(l.uri), 1280)
+        val original = MediaProbe.loadBitmap(context, Uri.parse(l.uri), side)
         val cut = if (l.cutout.mode == KeyMode.NONE) original else PictureCutout.apply(original, l.cutout)
         val done = if (l.mask.shape == MaskShape.NONE) cut else masked(cut, l.mask)
         synchronized(cuts) { cuts[key(l)] = done }
@@ -160,6 +167,17 @@ class LayerPainter(private val context: Context) {
         fill.isAntiAlias = true
         fill.isFilterBitmap = true
         fill.alpha = (alpha * 255).toInt()
+        if (blends) fill.blendMode = when (l.blend) {
+            Blend.NORMAL -> null
+            Blend.LIGHTEN -> android.graphics.BlendMode.SCREEN
+            Blend.DARKEN -> android.graphics.BlendMode.MULTIPLY
+            Blend.ADD -> android.graphics.BlendMode.PLUS
+            Blend.OVERLAY -> android.graphics.BlendMode.OVERLAY
+            Blend.SOFT -> android.graphics.BlendMode.SOFT_LIGHT
+            Blend.LIGHTER -> android.graphics.BlendMode.LIGHTEN
+            Blend.DARKER -> android.graphics.BlendMode.DARKEN
+            Blend.DIFFERENCE -> android.graphics.BlendMode.DIFFERENCE
+        }
         canvas.drawBitmap(b, null, RectF(-half, -halfH, half, halfH), fill)
     }
 

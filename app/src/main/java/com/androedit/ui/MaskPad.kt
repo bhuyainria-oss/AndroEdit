@@ -122,7 +122,7 @@ val BRUSH_SIZES = 0.012f..0.2f
 @Composable
 fun MaskPad(
     picture: Bitmap, strokes: List<MaskStroke>, tool: MaskTool, brush: Float, modifier: Modifier = Modifier,
-    hint: String? = null, onBrush: (Float) -> Unit = {}, onStroke: (MaskStroke) -> Unit,
+    hint: String? = null, onBrush: (Float) -> Unit = {}, name: String = "Paint over what you want removed", onStroke: (MaskStroke) -> Unit,
 ) {
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
@@ -148,7 +148,7 @@ fun MaskPad(
     }
     Box(modifier.clipToBounds()) {
         Canvas(
-            Modifier.fillMaxSize().semantics { contentDescription = "Paint over what you want removed" }.pointerInput(aspect, tool, brush) {
+            Modifier.fillMaxSize().semantics { contentDescription = name }.pointerInput(aspect, tool, brush) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     val area = Size(size.width.toFloat(), size.height.toFloat())

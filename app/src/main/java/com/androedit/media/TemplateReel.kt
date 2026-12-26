@@ -155,7 +155,7 @@ class TemplateReel(private val context: Context, private val project: Project, p
         }
     }
 
-    private companion object {
+    internal companion object {
         /** Turned over, so that the first row read back is the top one. */
         const val UPRIGHT = """
 attribute vec4 aFramePosition;

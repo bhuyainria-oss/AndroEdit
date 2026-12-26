@@ -98,9 +98,12 @@ object QuickTools {
         } catch (e: Throwable) { out.delete(); throw e }
     }
 
-    suspend fun saveBitmap(context: Context, bitmap: Bitmap, prefix: String): Uri {
-        val f = Exporter.tempFile(context, "jpg")
-        withContext(Dispatchers.IO) { f.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) } }
+    suspend fun saveBitmap(context: Context, bitmap: Bitmap, prefix: String, kind: PhotoFile = PhotoFile.JPEG): Uri {
+        val f = Exporter.tempFile(context, kind.ending)
+        withContext(Dispatchers.IO) {
+            val format = when (kind) { PhotoFile.JPEG -> Bitmap.CompressFormat.JPEG; PhotoFile.PNG -> Bitmap.CompressFormat.PNG; PhotoFile.WEBP -> if (android.os.Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else @Suppress("DEPRECATION") Bitmap.CompressFormat.WEBP }
+            f.outputStream().use { bitmap.compress(format, if (kind == PhotoFile.WEBP) 92 else 95, it) }
+        }
         return Gallery.save(context, f, Gallery.Kind.IMAGE, prefix)
     }
 
@@ -210,16 +213,21 @@ object PictureCutout {
     }
 
     private fun people(picture: Bitmap, px: IntArray) {
+        val keep = PhotoEngine.mask(picture)
+        for (i in px.indices) fade(px, i, (keep[i].toInt() and 255) / 255f)
+    }
+
+    /** How sure the model is that each pixel shows a person, from 0 to 255. */
+    fun sure(picture: Bitmap): ByteArray {
         val s = com.google.mlkit.vision.segmentation.Segmentation.getClient(
             com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions.Builder().setDetectorMode(com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions.SINGLE_IMAGE_MODE).build(),
         )
         try {
             val m = Tasks.await(s.process(InputImage.fromBitmap(picture, 0)))
             val v = m.buffer.order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
-            for (y in 0 until picture.height) for (x in 0 until picture.width) {
-                val keep = ((v.get(y * m.height / picture.height * m.width + x * m.width / picture.width) - 0.3f) / 0.4f).coerceIn(0f, 1f)
-                fade(px, y * picture.width + x, keep)
-            }
+            val w = picture.width
+            val h = picture.height
+            return ByteArray(w * h) { i -> (v.get(i / w * m.height / h * m.width + i % w * m.width / w) * 255).toInt().coerceIn(0, 255).toByte() }
         } finally { s.close() }
     }
 
@@ -330,4 +338,8 @@ object FaceTracks {
             )
         }
     }
+}
+
+enum class PhotoFile(val label: String, val ending: String, val about: String) {
+    JPEG("JPG", "jpg", "Opens everywhere"), PNG("PNG", "png", "Exact, and keeps see-through parts. Larger files"), WEBP("WebP", "webp", "The smallest files")
 }
